@@ -28,7 +28,6 @@ from typing import Any
 import chromadb
 import duckdb
 import pandas as pd
-from sentence_transformers import SentenceTransformer
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("prozorro_load")
@@ -123,6 +122,11 @@ class Embedder:
 
     def __init__(self, model_name: str = DEFAULT_MODEL):
         logger.info("Loading embedding model %s (first run downloads it)...", model_name)
+        # Imported here, not at module top: sentence_transformers pulls in
+        # torch (seconds of import time, GBs of RAM), and most importers of
+        # this module (tests, the router, the CLI helpers) never embed.
+        from sentence_transformers import SentenceTransformer
+
         self.model = SentenceTransformer(model_name)
         self.uses_e5_prefix = "e5" in model_name.lower()
         self.dim = self.model.get_sentence_embedding_dimension()
@@ -220,9 +224,7 @@ def run_query(chroma_path: Path, model_name: str, query: str, top_k: int = 5):
     results = collection.query(query_embeddings=[query_vec], n_results=top_k)
 
     print(f"\nTop {top_k} results for: {query!r}\n" + "-" * 60)
-    for doc, meta, dist in zip(
-        results["documents"][0], results["metadatas"][0], results["distances"][0]
-    ):
+    for meta, dist in zip(results["metadatas"][0], results["distances"][0], strict=True):
         print(f"[dist={dist:.4f}] {meta.get('title')}")
         print(f"  buyer={meta.get('buyer_name')} | amount={meta.get('awarded_amount')} {meta.get('awarded_currency', '')}")
         print()

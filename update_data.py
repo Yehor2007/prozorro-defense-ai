@@ -40,7 +40,6 @@ Usage:
     python update_data.py
 """
 
-import json
 import logging
 import sys
 from datetime import datetime
@@ -52,6 +51,7 @@ import pandas as pd
 
 import extract_prozorro
 import load_chroma
+import raw_store
 import transform_prozorro
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -101,14 +101,15 @@ def hours_since_last_sync(db_path: Path) -> float | None:
 def flatten_tender_ids(tender_ids: list[str]) -> tuple[list[dict], list[dict]]:
     tender_rows, item_rows = [], []
     for tid in tender_ids:
-        path = RAW_DIR / f"{tid}.json"
-        if not path.exists():
+        path = raw_store.raw_path(RAW_DIR, tid)
+        if path is None:
             logger.warning("Expected raw JSON for %s but it's missing — skipping", tid)
             continue
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            tender_rows.append(transform_prozorro.flatten_tender(raw, path.name))
-            item_rows.extend(transform_prozorro.flatten_items(raw, path.name))
+            raw = raw_store.read_raw(path)
+            source = raw_store.source_name(path)
+            tender_rows.append(transform_prozorro.flatten_tender(raw, source))
+            item_rows.extend(transform_prozorro.flatten_items(raw, source))
         except Exception as e:
             logger.error("Failed to flatten %s: %s", tid, e)
     return tender_rows, item_rows

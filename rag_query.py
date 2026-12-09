@@ -44,12 +44,12 @@ import sqlglot
 from sqlglot import exp
 
 import llm_client
+from investigations import classify_investigation, run_investigation
 
 # Reuse the exact same embedding logic used at load time — retrieval quality
 # depends on query and passage embeddings coming from the identical model
 # and prefix convention (see Embedder in load_chroma.py).
-from load_chroma import Embedder, DEFAULT_MODEL, COLLECTION_NAME
-from investigations import classify_investigation, run_investigation
+from load_chroma import COLLECTION_NAME, DEFAULT_MODEL, Embedder
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("prozorro_rag")
@@ -540,7 +540,7 @@ def validate_sql(sql: str) -> exp.Expression:
     try:
         statements = [s for s in sqlglot.parse(sql, read="duckdb") if s is not None]
     except Exception as e:
-        raise ValueError(f"Не вдалося розпарсити SQL: {e}")
+        raise ValueError(f"Не вдалося розпарсити SQL: {e}") from e
 
     if len(statements) != 1:
         raise ValueError(f"Очікувався рівно один SQL-запит, отримано {len(statements)}")
@@ -789,7 +789,7 @@ def retrieve(collection, embedder: Embedder, query: str, top_k: int) -> list[dic
 
     hits = []
     for doc, meta, dist in zip(
-        results["documents"][0], results["metadatas"][0], results["distances"][0]
+        results["documents"][0], results["metadatas"][0], results["distances"][0], strict=True
     ):
         hits.append({"text": doc, "metadata": meta, "distance": dist})
     return hits

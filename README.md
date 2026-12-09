@@ -123,6 +123,17 @@ docker compose logs -f bot
 
 Nightly incremental data syncs and startup staleness recovery run automatically once the container is live — no manual intervention required post-deployment. See `DEPLOY.md` for GPU/remote-Ollama variants and additional operational detail, and `CONTEXT.md` for the full engineering log of every issue found and fixed through live testing on the deployed system.
 
+## Development
+
+```bash
+python -m venv venv && source venv/bin/activate
+pip install -r requirements-dev.txt
+ruff check .     # lint
+pytest           # unit tests (no network, no LLM calls, no model downloads)
+```
+
+CI runs the same two commands on every push and pull request.
+
 ## Project Documentation
 
 - **`CONTEXT.md`** — a chronological engineering log documenting every bug found, its root cause, the fix applied, and how it was verified against the live system — including production issues (an unpinned-dependency version conflict, a silently-missed scheduler run) that were caught only through actual deployment, not code review alone.

@@ -69,8 +69,13 @@ from aiogram.types import (
     Message,
     ReplyKeyboardMarkup,
 )
+from apscheduler.events import EVENT_JOB_MISSED
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from dotenv import load_dotenv
 
+import llm_client
+import update_data
+from investigations import run_investigation
 from load_chroma import COLLECTION_NAME, DEFAULT_MODEL, Embedder
 from rag_query import (
     DEFAULT_DB_PATH,
@@ -79,11 +84,6 @@ from rag_query import (
     answer_sql_query,
     answer_vector_query,
 )
-from investigations import run_investigation
-import llm_client
-import update_data
-from apscheduler.events import EVENT_JOB_MISSED
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("prozorro_bot")

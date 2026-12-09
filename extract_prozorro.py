@@ -1,8 +1,9 @@
-import requests
 import time
-import json
 from pathlib import Path
-from datetime import datetime, timezone
+
+import requests
+
+import raw_store
 
 BASE_URL = "https://public-api.prozorro.gov.ua/api/2.5"
 RAW_DIR = Path("data/raw")
@@ -69,8 +70,7 @@ def fetch_tender_ids(since: str | None = None, descending: bool = False):
         if not data:
             break
 
-        for item in data:
-            yield item  # {"id":..., "dateModified":..., "status":...}
+        yield from data  # items: {"id":..., "dateModified":..., "status":...}
 
         next_offset = payload.get("next_page", {}).get("offset")
         if not next_offset or next_offset == params.get("offset"):
@@ -119,8 +119,7 @@ def run_extraction(
     try:
         for stub in fetch_tender_ids(since=since, descending=descending):
             tender_id = stub["id"]
-            out_path = RAW_DIR / f"{tender_id}.json"
-            if out_path.exists() and not overwrite:
+            if raw_store.raw_path(RAW_DIR, tender_id) and not overwrite:
                 continue  # idempotent — skip already-fetched
 
             try:
@@ -136,7 +135,7 @@ def run_extraction(
                 continue
 
             if is_defense_relevant(detail):
-                out_path.write_text(json.dumps(detail, ensure_ascii=False, indent=2))
+                raw_store.write_raw(RAW_DIR, tender_id, detail)
                 saved_ids.append(tender_id)
                 print(f"saved {tender_id} ({len(saved_ids)})")
 

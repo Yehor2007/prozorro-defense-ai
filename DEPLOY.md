@@ -108,3 +108,15 @@ Verify the image builds cleanly before deploying:
 ```bash
 docker build -t prozorro-bot .
 ```
+
+## 4. Raw tender archive (`data/raw/`)
+
+New tenders are stored as gzip-compressed `data/raw/<tender_id>.json.gz` (about 10x smaller than the
+indented `.json` files older versions wrote). Both forms are read, so nothing breaks while the two
+coexist. To compress an existing archive in place (each file is read back and verified before the
+original is removed; a file that fails verification is left untouched):
+
+```bash
+docker compose exec bot python raw_store.py          # inside the running container
+# or, locally:  python raw_store.py --raw-dir data/raw
+```

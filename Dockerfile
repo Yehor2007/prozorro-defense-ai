@@ -13,7 +13,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# CPU-only torch first: the default Linux wheel bundles CUDA libraries
+# (~5GB, plus nvidia-* and triton) that are dead weight here — this bot
+# embeds a handful of short queries on CPU and never uses a GPU. Installing
+# it before requirements.txt makes pip see torch as already satisfied
+# (sentence-transformers only asks for a minimum version), so the CUDA
+# build is never pulled. Keep this pin in step with what was tested.
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.14.0 \
+    && pip install --no-cache-dir -r requirements.txt
 
 COPY *.py ./
 

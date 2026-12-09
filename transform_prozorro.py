@@ -15,10 +15,12 @@ import json
 import logging
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import duckdb
 import pandas as pd
+
+import raw_store
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("prozorro_transform")
@@ -31,7 +33,7 @@ logger = logging.getLogger("prozorro_transform")
 # at all — see the sample DJI drone tender used to build this script.)
 # --------------------------------------------------------------------------
 
-def safe_get(d: Optional[dict], *keys, default=None):
+def safe_get(d: dict | None, *keys, default=None):
     """Chain .get() calls safely through nested dicts that might be None."""
     cur = d
     for k in keys:
@@ -41,7 +43,7 @@ def safe_get(d: Optional[dict], *keys, default=None):
     return cur if cur is not None else default
 
 
-def to_float(value: Any) -> Optional[float]:
+def to_float(value: Any) -> float | None:
     try:
         if value is None or value == "":
             return None
@@ -54,7 +56,7 @@ def to_float(value: Any) -> Optional[float]:
 # Flattening logic
 # --------------------------------------------------------------------------
 
-def pick_active_award(tender: dict) -> Optional[dict]:
+def pick_active_award(tender: dict) -> dict | None:
     """
     Return the most relevant award: prefer status == 'active', otherwise
     fall back to the most recent award, otherwise None — many tenders
@@ -67,7 +69,7 @@ def pick_active_award(tender: dict) -> Optional[dict]:
     return active[-1] if active else awards[-1]
 
 
-def pick_active_contract(tender: dict) -> Optional[dict]:
+def pick_active_contract(tender: dict) -> dict | None:
     contracts = tender.get("contracts") or []
     if not contracts:
         return None
@@ -181,14 +183,14 @@ def flatten_items(tender: dict, source_file: str) -> list[dict]:
 
 def load_raw_tenders(raw_dir: Path):
     """Yield (tender_dict, filename) pairs, skipping unparseable files."""
-    files = sorted(raw_dir.glob("*.json"))
+    files = raw_store.list_raw_files(raw_dir)
     if not files:
         logger.warning("No JSON files found in %s", raw_dir)
 
     for path in files:
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+            raw = raw_store.read_raw(path)
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError, EOFError) as e:
             logger.error("Failed to parse %s: %s — skipping", path.name, e)
             continue
 
@@ -201,7 +203,7 @@ def load_raw_tenders(raw_dir: Path):
             logger.warning("Unexpected structure in %s — skipping", path.name)
             continue
 
-        yield tender, path.name
+        yield tender, raw_store.source_name(path)
 
 
 def finalize_dataframes(df_tenders: pd.DataFrame, df_items: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:

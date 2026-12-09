@@ -1,0 +1,25 @@
+[project]
+name = "prozorro-defense-ai"
+version = "0.1.0"
+description = "Hybrid RAG + text-to-SQL Telegram assistant over Ukrainian Prozorro procurement data"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["venv", "data", "chroma_db"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = [
+    "E501",  # long Ukrainian prompt strings are intentionally unwrapped
+    "RUF001",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+markers = [
+    "eval: calls a real LLM; run with `pytest -m eval` (never in CI)",
+]
