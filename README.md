@@ -134,6 +134,7 @@ prozorro/              the engine (no Telegram dependency)
   sql/                 prompts, generation, validation gate, execution, narration
   vector/              embedder, retrieval, grounding guards, vector answer
   investigations/      the three hardcoded corruption-pattern templates
+  charts/              nine Telegram charts (matplotlib PNGs) + bar chart for ranking-shaped SQL answers
   formatting/          link / markdown helpers (one copy, shared)
   etl/                 extract -> transform -> load, incremental update, raw store
 bot/                   Telegram interface (python -m bot)

@@ -12,14 +12,17 @@ from aiogram.types import CallbackQuery, Message
 from bot import state
 from bot.dbqueries import fetch_stats, fetch_tender
 from bot.formatting import format_stats, format_tender_analysis
-from bot.keyboards import BTN_SQL, MAIN_KEYBOARD, SCHEMES_KEYBOARD
-from bot.messaging import answer_with_placeholder
+from bot.keyboards import BTN_SQL, MAIN_KEYBOARD, SCHEMES_KEYBOARD, charts_keyboard, parse_chart_callback
+from bot.messaging import answer_with_placeholder, send_chart
 from bot.texts import (
     ANOMALY_SCAN_QUERY,
     SCHEME_PARAM_PROMPTS,
     SPLITTING_SCAN_QUERY,
     WELCOME_TEXT,
 )
+from prozorro.charts.auto import auto_chart
+from prozorro.charts.catalog import BY_ID, build_chart
+from prozorro.charts.data import ChartFilters
 from prozorro.config import TOP_K
 from prozorro.db import BUSY_MESSAGE, DatabaseBusyError
 from prozorro.investigations.pipeline import run_investigation
@@ -90,6 +93,46 @@ async def cmd_schemes(message: Message) -> None:
     await message.answer("Оберіть тип перевірки:", reply_markup=SCHEMES_KEYBOARD)
 
 
+CHARTS_MENU_TEXT = "Оберіть графік. Період і фільтр застосовуються до наступних графіків:"
+
+
+async def cmd_charts(message: Message) -> None:
+    filters = state.chart_filters.get(message.chat.id, ChartFilters())
+    await message.answer(CHARTS_MENU_TEXT, reply_markup=charts_keyboard(filters))
+
+
+async def handle_chart_callback(callback: CallbackQuery, db_path: Path) -> None:
+    await callback.answer()  # stop the button spinner right away; rendering takes a moment
+    chat_id = callback.message.chat.id
+    filters = state.chart_filters.get(chat_id, ChartFilters())
+    try:
+        action, arg = parse_chart_callback(callback.data)
+    except ValueError:
+        return
+
+    if action in ("period", "defense"):
+        if action == "period":
+            filters = ChartFilters(None if arg == "all" else int(arg), filters.defense_only)
+        else:
+            filters = ChartFilters(filters.period_days, not filters.defense_only)
+        state.chart_filters[chat_id] = filters
+        await callback.message.edit_reply_markup(reply_markup=charts_keyboard(filters))
+        return
+
+    if action != "show" or arg not in BY_ID:
+        return
+    try:
+        png = await asyncio.to_thread(build_chart, arg, db_path, filters)
+    except DatabaseBusyError:
+        await callback.message.answer(BUSY_MESSAGE)
+        return
+    except Exception:
+        logger.exception("Chart %s failed", arg)
+        await callback.message.answer("Не вдалося побудувати графік. Спробуйте ще раз пізніше.")
+        return
+    await send_chart(callback.message, png)
+
+
 async def handle_scheme_callback(callback: CallbackQuery, db_path: Path, llm_model: str) -> None:
     # Acknowledge immediately so Telegram stops showing the loading spinner
     # on the tapped button, independent of how long the investigation takes.
@@ -143,5 +186,21 @@ async def handle_query(message: Message, collection, embedder: Embedder, db_path
         ),
         log_message=f"Failed to answer query: {query!r}",
     )
-    if answer is not None:
-        state.memory.record(message.chat.id, query, answer)
+    if answer is None:
+        return
+    state.memory.record(message.chat.id, query, str(answer))
+    await _attach_chart(message, answer, query)
+
+
+async def _attach_chart(message: Message, answer, query: str) -> None:
+    """Ranking-shaped SQL results get a bar chart after the text. Never fatal: the
+    text answer is already delivered, so a chart failure is only logged."""
+    table = getattr(answer, "table", None)
+    if table is None:
+        return
+    try:
+        png = await asyncio.to_thread(auto_chart, table, query)
+        if png:
+            await send_chart(message, png)
+    except Exception:
+        logger.exception("Auto-chart failed for %r", query)

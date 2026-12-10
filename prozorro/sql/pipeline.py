@@ -4,6 +4,7 @@ with the model's own failure fed back to it for up to MAX_SQL_ATTEMPTS tries."""
 import logging
 from pathlib import Path
 
+from prozorro.answer import Answer
 from prozorro.config import MAX_SQL_ATTEMPTS
 from prozorro.db import DatabaseBusyError
 from prozorro.sql.execute import execute_sql
@@ -62,7 +63,7 @@ def answer_sql_query(db_path: Path, llm_model: str, query: str) -> str:
         if df.empty:
             return "Запит не повернув жодного результату — можливо, таких даних немає у завантаженому наборі."
 
-        return narrate_sql_result(llm_model, query, df)
+        return Answer(narrate_sql_result(llm_model, query, df), table=df)
 
     # The raw SQL/error detail is developer-debugging output only (see the
     # debug lines above) — it never belongs in a message an end user sees.

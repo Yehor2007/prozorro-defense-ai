@@ -6,7 +6,7 @@ import logging
 from collections.abc import Callable
 
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import Message
+from aiogram.types import BufferedInputFile, Message
 
 from bot.formatting import markdown_to_plain, split_message
 from bot.texts import PLACEHOLDER_TEXT
@@ -72,3 +72,7 @@ async def answer_with_placeholder(
         return None
     await deliver(placeholder, message, answer)
     return answer
+
+
+async def send_chart(message: Message, png: bytes, caption: str | None = None) -> None:
+    await message.answer_photo(BufferedInputFile(png, filename="chart.png"), caption=caption)

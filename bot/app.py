@@ -9,7 +9,8 @@ UI: /start shows a persistent reply keyboard with four shortcuts. The two
 mode buttons set a one-shot forced route for the user's next free-text
 message; "Перевірка аномалій" runs a canned supplier-concentration scan;
 "Пошук схем (Аудит)" (or /schemes) opens the three investigation templates.
-/stats reports live row counts, /analyze <tender> compares one tender's
+"Графіки" (or /charts) opens a chart menu (PNG images); ranking-shaped SQL
+answers also get a bar chart. /stats reports live row counts, /analyze <tender> compares one tender's
 price to its category average deterministically, in Python.
 
 An AsyncIOScheduler on this same event loop runs the nightly incremental
@@ -28,7 +29,7 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandStart
 
 from bot import handlers
-from bot.keyboards import BTN_ANOMALY, BTN_RAG, BTN_SCHEMES, BTN_SQL
+from bot.keyboards import BTN_ANOMALY, BTN_CHARTS, BTN_RAG, BTN_SCHEMES, BTN_SQL
 from bot.scheduler import schedule_catch_up_if_stale, start_scheduler
 from prozorro import config
 from prozorro.llm import client as llm_client
@@ -68,14 +69,17 @@ async def main() -> None:
     dp.message.register(handlers.cmd_stats, Command("stats"))
     dp.message.register(handlers.cmd_analyze, Command("analyze"))
     dp.message.register(handlers.cmd_schemes, Command("schemes"))
+    dp.message.register(handlers.cmd_charts, Command("charts"))
     # Button handlers must be registered before the generic text handler —
     # aiogram dispatches to the first handler whose filters match, and
     # these exact-text filters would otherwise never be reached.
     dp.message.register(handlers.handle_mode_button, F.text.in_({BTN_SQL, BTN_RAG}))
     dp.message.register(handlers.handle_anomaly_button, F.text == BTN_ANOMALY)
     dp.message.register(handlers.cmd_schemes, F.text == BTN_SCHEMES)
+    dp.message.register(handlers.cmd_charts, F.text == BTN_CHARTS)
     dp.message.register(handlers.handle_query, F.text)
     dp.callback_query.register(handlers.handle_scheme_callback, F.data.startswith("scheme:"))
+    dp.callback_query.register(handlers.handle_chart_callback, F.data.startswith("chart:"))
 
     start_scheduler()
     schedule_catch_up_if_stale(db_path)
