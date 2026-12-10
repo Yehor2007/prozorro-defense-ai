@@ -1,0 +1,91 @@
+"""Nightly incremental sync (APScheduler on the bot's own event loop) plus the
+startup staleness catch-up."""
+
+import asyncio
+import logging
+from pathlib import Path
+
+from apscheduler.events import EVENT_JOB_MISSED
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+from prozorro import config
+from prozorro.etl import update
+
+logger = logging.getLogger(__name__)
+
+
+async def scheduled_update_job() -> None:
+    """The nightly incremental sync (see prozorro/etl/update.py). Runs in a worker
+    thread via asyncio.to_thread — same reasoning as every RAG call in
+    this file — so a multi-minute update never blocks the bot from
+    answering messages while it runs. Exceptions are caught and logged
+    here rather than left to propagate: an uncaught exception in an
+    APScheduler job is swallowed by the scheduler anyway (it just won't
+    fire again until the next scheduled time), so logging it ourselves is
+    the only way to actually notice a failed nightly run.
+
+    This alone is NOT sufficient to trust the nightly sync, though — see
+    _on_job_missed and the startup staleness check in main(): a real
+    Docker Desktop host sleep silently swallowed a scheduled run with
+    zero log trace (confirmed live, and reproduced deliberately: an
+    AsyncIOScheduler cron job whose fire time is missed by more than its
+    misfire_grace_time is dropped without even the default APScheduler
+    misfire WARNING, if the event loop's own wakeup callback never gets
+    re-armed across the pause). The generous misfire_grace_time below
+    reduces how often this happens; the startup staleness check is what
+    actually recovers from it when it does."""
+    logger.info("Starting scheduled incremental data update...")
+    try:
+        result = await asyncio.to_thread(update.run_update)
+        logger.info("Scheduled update finished: %s", result)
+    except Exception:
+        logger.exception("Scheduled incremental update failed")
+
+
+
+def on_job_missed(event) -> None:
+    logger.error(
+        "Scheduled job %r MISSED its run time (%s) — likely the process/host "
+        "was paused (e.g. sleep) past misfire_grace_time. It will attempt "
+        "its next scheduled time; the startup staleness check in main() is "
+        "the real backstop if this keeps happening.",
+        event.job_id, event.scheduled_run_time,
+    )
+
+
+def start_scheduler() -> AsyncIOScheduler:
+    update_hour = config.UPDATE_SCHEDULE_HOUR
+    update_minute = config.UPDATE_SCHEDULE_MINUTE
+    scheduler = AsyncIOScheduler()
+    scheduler.add_listener(on_job_missed, EVENT_JOB_MISSED)
+    scheduler.add_job(
+        scheduled_update_job, "cron", hour=update_hour, minute=update_minute,
+        # Generous on purpose: a nightly sync running an hour late (e.g.
+        # after a host sleep/pause) is fine; running it not at all,
+        # silently, is not. 1s is APScheduler's default, which is what
+        # let a real Docker Desktop host-sleep swallow a run with zero
+        # log trace during testing.
+        misfire_grace_time=3600,
+    )
+    scheduler.start()
+    logger.info("Nightly incremental update scheduled for %02d:%02d", update_hour, update_minute)
+    return scheduler
+
+
+def schedule_catch_up_if_stale(db_path: Path) -> None:
+    """Startup catch-up: don't just trust the cron trigger to have fired
+    reliably while nothing was watching (see scheduled_update_job's
+    docstring) — if the data is already stale enough that a nightly run
+    was clearly missed, run one now instead of waiting for the next
+    scheduled tick. Fire-and-forget via create_task: run_update() can
+    take tens of minutes, and shouldn't delay the bot from starting to
+    poll and answer messages. Must be called from a running event loop."""
+    stale_threshold_hours = config.UPDATE_STALE_THRESHOLD_HOURS
+    hours_stale = update.hours_since_last_sync(db_path)
+    if hours_stale is not None and hours_stale > stale_threshold_hours:
+        logger.warning(
+            "Data is %.1fh stale (> %.1fh threshold) — a scheduled sync was "
+            "likely missed. Running a catch-up update now.",
+            hours_stale, stale_threshold_hours,
+        )
+        asyncio.create_task(scheduled_update_job())

@@ -2,12 +2,12 @@
 
 ## 1. Incremental data updates
 
-`update_data.py` is the nightly-safe counterpart to `extract_prozorro.py`'s
+`prozorro/etl/update.py` is the nightly-safe counterpart to `prozorro/etl/extract.py`'s
 one-time historical backfill — see its module docstring for the full design
 (resume cursor, upsert-by-merge, incremental Chroma re-embedding). Two ways
 to run it on a schedule; pick one, not both:
 
-**Option A — built in (default).** `telegram_bot.py` already starts an
+**Option A — built in (default).** The bot (`bot/scheduler.py`) already starts an
 `AsyncIOScheduler` job at startup (see `scheduled_update_job()`), firing
 daily at `UPDATE_SCHEDULE_HOUR:UPDATE_SCHEDULE_MINUTE` (`.env`, default
 `3:00`). Nothing to configure beyond those two optional `.env` values —
@@ -19,21 +19,21 @@ bot, works even if the bot container is down):
 
 ```cron
 # Prozorro incremental update — daily at 3:00 AM
-0 3 * * * cd /path/to/prozorro-defense-ai && /path/to/venv/bin/python update_data.py >> update_data.log 2>&1
+0 3 * * * cd /path/to/prozorro-defense-ai && /path/to/venv/bin/python -m prozorro.etl.update >> update_data.log 2>&1
 ```
 
-If you use option B, remove/ignore the scheduler inside `telegram_bot.py`
+If you use option B, remove/ignore the scheduler inside `bot/scheduler.py`
 by setting `UPDATE_SCHEDULE_HOUR`/`MINUTE` doesn't disable it — there's no
 env flag to turn the built-in scheduler off short of not running it, so
 pick one mechanism and don't run both against the same DuckDB file at
-once (the merge step in `update_data.py` isn't designed for two concurrent
+once (the merge step in `prozorro/etl/update.py` isn't designed for two concurrent
 writers).
 
 **Cron-style schedulers can silently miss a run.** Confirmed live: a host
 sleep/pause (e.g. a Docker Desktop VM suspending on macOS) can cause
 `AsyncIOScheduler`'s job to be dropped with zero log output if the miss
 exceeds `misfire_grace_time` — already set generously (1 hour) in
-`telegram_bot.py`, but that only shrinks the window, it doesn't guarantee
+`bot/scheduler.py`, but that only shrinks the window, it doesn't guarantee
 catching an arbitrarily long pause. The real backstop is a startup
 freshness check: if the data is older than `UPDATE_STALE_THRESHOLD_HOURS`
 (`.env`, default 30) when the bot starts, it runs a catch-up sync
@@ -42,12 +42,12 @@ mostly a non-issue on a real always-on Linux server (nothing to sleep),
 but it's what actually recovered the data after the exact scenario above
 during testing — worth knowing it's there.
 
-First run ever: `update_data.py` refuses to run (exits with an error
+First run ever: `prozorro.etl.update` refuses to run (exits with an error
 rather than an unbounded crawl from 2015) if `data/prozorro.duckdb`
 doesn't exist yet or has no tenders. Run the one-time backfill first:
 
 ```bash
-python extract_prozorro.py && python transform_prozorro.py && python load_chroma.py
+python -m prozorro.etl.extract && python -m prozorro.etl.transform && python -m prozorro.etl.load
 ```
 
 ## 2. LLM provider
@@ -117,6 +117,13 @@ coexist. To compress an existing archive in place (each file is read back and ve
 original is removed; a file that fails verification is left untouched):
 
 ```bash
-docker compose exec bot python raw_store.py          # inside the running container
-# or, locally:  python raw_store.py --raw-dir data/raw
+docker compose exec bot python -m prozorro.etl.raw_store   # inside the running container
+# or, locally:  python -m prozorro.etl.raw_store --raw-dir data/raw
 ```
+
+## 5. Debugging a flagged answer
+
+The generated/executed SQL for each text-to-SQL attempt is logged at `DEBUG`
+level (it used to be unconditional `print()` output). Set `LOG_LEVEL=DEBUG` in
+`.env`, restart, then read it with `docker compose logs -f bot`. Never expose
+this to end users — the bot deliberately shows only the narrated answer.

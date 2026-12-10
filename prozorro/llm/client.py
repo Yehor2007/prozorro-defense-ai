@@ -1,7 +1,6 @@
 """
-llm_client.py
-Single point of LLM access for rag_query.py and investigations.py — reads
-LLM_PROVIDER from the environment ("ollama" or "openai") and dispatches
+Single point of LLM access for the SQL, vector and investigation paths —
+reads LLM_PROVIDER from the environment ("ollama" or "openai") and dispatches
 chat calls accordingly, so the rest of the codebase never imports `ollama`
 or `openai` directly. Configured entirely via .env:
 
@@ -17,7 +16,7 @@ abstraction layer, its own dependency tree, and a different calling
 convention for a capability the `openai` package already exposes
 directly; this project has no chains, agents, or LLM-orchestrated
 retrieval to justify that (retrieval here is deterministic Python code in
-rag_query.py/investigations.py, not something an LLM framework drives).
+prozorro/sql, prozorro/vector and prozorro/investigations, not something an LLM framework drives).
 If a future need genuinely calls for LangChain, this is the one file that
 would change — every caller already goes through chat()/health_check(),
 never `ollama`/`openai` directly.
@@ -25,8 +24,7 @@ never `ollama`/`openai` directly.
 
 import os
 
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama").strip().lower()
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+from prozorro.config import LLM_PROVIDER, OPENAI_MODEL
 
 _openai_client = None
 

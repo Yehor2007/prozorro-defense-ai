@@ -1,7 +1,7 @@
 import pytest
 
-from investigations import classify_investigation
-from rag_query import classify_query, is_conversational_followup
+from prozorro.investigations.classify import classify_investigation
+from prozorro.routing.router import classify_query, is_conversational_followup
 
 
 @pytest.mark.parametrize(

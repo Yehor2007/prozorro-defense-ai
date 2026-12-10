@@ -2,13 +2,11 @@ import pandas as pd
 import pytest
 from sqlglot import exp
 
-from rag_query import (
-    execute_sql,
-    extract_sql,
-    get_schema_description,
-    small_sample_caveat,
-    validate_sql,
-)
+from prozorro.sql.execute import execute_sql
+from prozorro.sql.generate import extract_sql
+from prozorro.sql.narrate import small_sample_caveat
+from prozorro.sql.schema import get_schema_description
+from prozorro.sql.validate import validate_sql
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,119 @@
+"""Single place for paths, environment reads and tunable constants.
+
+Everything that used to be scattered across the flat modules (paths in four
+files, env reads in three, thresholds next to the code that used them) lives
+here, so "what can I configure?" has one answer.
+
+`load_dotenv()` runs at import: before this, only the Telegram entry point
+loaded `.env`, so `llm_client` read LLM_PROVIDER *before* the .env file was
+read — fine under Docker (compose injects real env vars) but silently the
+wrong provider for a local run relying on .env alone.
+
+Secrets (OPENAI_API_KEY, TELEGRAM_BOT_TOKEN) are deliberately NOT cached
+here; they are read at the point of use so a missing key fails with a clear
+message where it matters, not at import time for every importer.
+"""
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# DEBUG shows the generated/executed SQL for every attempt (these used to be
+# unconditional print() calls; see prozorro/sql/pipeline.py). Set in .env when
+# you need to audit a flagged answer; keep INFO in normal operation.
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").strip().upper()
+
+# --------------------------------------------------------------------------
+# Paths
+# --------------------------------------------------------------------------
+RAW_DIR = Path("data/raw")
+DB_PATH = Path(os.getenv("DB_PATH", "data/prozorro.duckdb"))
+CHROMA_PATH = Path(os.getenv("CHROMA_PATH", "chroma_db"))
+
+# --------------------------------------------------------------------------
+# LLM
+# --------------------------------------------------------------------------
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama").strip().lower()
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+# Only meaningful for the ollama provider (a model tag); the openai provider
+# always uses OPENAI_MODEL.
+LLM_MODEL = os.getenv("LLM_MODEL", "qwen2.5:14b-instruct")
+
+# --------------------------------------------------------------------------
+# Embeddings / vector store
+# --------------------------------------------------------------------------
+# multilingual-e5-large: best quality for Ukrainian, ~1024-dim, needs a GPU
+# or patience on CPU. Swap to paraphrase-multilingual-mpnet-base-v2 (768-dim,
+# ~3x lighter/faster) if you want something snappier for local iteration —
+# both are free, local, and handle Ukrainian well.
+EMBEDDING_MODEL = "intfloat/multilingual-e5-large"
+COLLECTION_NAME = "prozorro_tenders"
+TOP_K = 5
+
+# Results above this cosine distance are treated as "not actually relevant"
+# rather than forced into the context.
+#
+# Re-calibrated against the 1047-tender dataset (multilingual-e5-large) by
+# probing 10 known-present categories (drones, generators, medical
+# materials, uniforms, fire/rescue equipment, etc.) against 8 known-absent
+# ones (submarines, hosting services, wedding banquets, ...) and comparing
+# top-k distance distributions. Unlike the 43-tender sample, there is NO
+# longer a clean separating gap: genuine same-category hits range up to
+# ~0.198 within the default top_k=8 (e.g. a real "DJI Mavic 3 Enterprise"
+# drone tender at 0.1974 for the query "дрони для розвідки"), while a
+# handful of absent-category queries land as low as ~0.177-0.182 purely by
+# incidental text overlap (e.g. "закупівля космічного телескопа" nearest-
+# matches an aircraft CPV description that happens to mention "космічні
+# апарати"). A single scalar threshold cannot separate these two groups
+# without sacrificing one of them.
+#
+# 0.20 is chosen to prioritize recall — do not silently drop genuine hits
+# in populated categories, which was the actual failure being fixed here —
+# accepting that a small number of semantically-adjacent misses will now
+# clear this gate. The SYSTEM_PROMPT's "insufficient context, don't
+# fabricate" instruction is the second-line defense against those residual
+# false positives; verify it's still holding (e.g. with an absent-category
+# query like "послуги хостингу веб-сайтів") whenever this constant changes.
+#
+# STALE ASSUMPTIONS (as of the top_k=8->5 latency change): this calibration
+# was done at top_k=8 against a 1047-tender dataset; the dataset has since
+# grown to 6047 (6x, unevenly distributed across time) and top_k dropped to
+# 5. Both change what "within top_k" means for recall — re-run the same
+# probe-known-categories method before trusting this number again.
+RELEVANCE_THRESHOLD = 0.20
+
+# --------------------------------------------------------------------------
+# SQL path
+# --------------------------------------------------------------------------
+ALLOWED_TABLES = {"tenders", "items"}
+MAX_SQL_ATTEMPTS = 3
+
+# Minimum comparison-group size for an average to be treated as meaningful
+# for anomaly detection — matches the wording taught in the SQL generation
+# prompt's apples-to-apples rule ("sample_size менше 3"). Shared by the free-
+# form SQL narrator and the investigation templates.
+MIN_FAIR_SAMPLE_SIZE = 3
+
+# --------------------------------------------------------------------------
+# Incremental data sync
+# --------------------------------------------------------------------------
+# Safety cap for a single incremental run — a nightly sync should never
+# need anywhere near this many; if it does, something upstream (e.g. a
+# long outage) needs a human to look, not an unbounded catch-up crawl.
+MAX_TENDERS_PER_RUN = 2000
+UPDATE_SCHEDULE_HOUR = int(os.getenv("UPDATE_SCHEDULE_HOUR", "3"))
+UPDATE_SCHEDULE_MINUTE = int(os.getenv("UPDATE_SCHEDULE_MINUTE", "0"))
+UPDATE_STALE_THRESHOLD_HOURS = float(os.getenv("UPDATE_STALE_THRESHOLD_HOURS", "30"))
+
+# --------------------------------------------------------------------------
+# Telegram
+# --------------------------------------------------------------------------
+TELEGRAM_MSG_LIMIT = 4096
+# Simple heuristic ratio for /analyze's price-anomaly check — same 1.3x
+# margin the LLM prompts use elsewhere in this project, kept consistent
+# rather than inventing a second threshold. Not a statistical test, just a
+# quick "is this notably above the category average" signal.
+PRICE_ANOMALY_RATIO = 1.3

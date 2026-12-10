@@ -1,0 +1,88 @@
+"""Process entry: wire the engine, the handlers and the scheduler, then poll.
+
+Wraps the hybrid RAG engine in a Telegram bot built on aiogram v3. The
+embedding model and ChromaDB collection are loaded once at startup and
+reused across requests; every synchronous engine call runs in a worker
+thread (asyncio.to_thread) so it doesn't block the bot's event loop.
+
+UI: /start shows a persistent reply keyboard with four shortcuts. The two
+mode buttons set a one-shot forced route for the user's next free-text
+message; "Перевірка аномалій" runs a canned supplier-concentration scan;
+"Пошук схем (Аудит)" (or /schemes) opens the three investigation templates.
+/stats reports live row counts, /analyze <tender> compares one tender's
+price to its category average deterministically, in Python.
+
+An AsyncIOScheduler on this same event loop runs the nightly incremental
+sync (see bot/scheduler.py); DEPLOY.md has the system-crontab alternative.
+
+Usage:
+    python -m bot
+"""
+
+import asyncio
+import logging
+import os
+
+import chromadb
+from aiogram import Bot, Dispatcher, F
+from aiogram.filters import Command, CommandStart
+
+from bot import handlers
+from bot.keyboards import BTN_ANOMALY, BTN_RAG, BTN_SCHEMES, BTN_SQL
+from bot.scheduler import schedule_catch_up_if_stale, start_scheduler
+from prozorro import config
+from prozorro.llm import client as llm_client
+from prozorro.logging_setup import setup_logging
+from prozorro.vector.embedder import Embedder
+
+logger = logging.getLogger(__name__)
+
+
+async def main() -> None:
+    setup_logging()
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    if not token:
+        raise RuntimeError(
+            "TELEGRAM_BOT_TOKEN not set. Copy .env.example to .env and fill in your bot token."
+        )
+
+    chroma_path = config.CHROMA_PATH
+    db_path = config.DB_PATH
+    llm_model = config.LLM_MODEL
+
+    if not chroma_path.exists():
+        raise RuntimeError(f"Chroma path {chroma_path} does not exist — run `python -m prozorro.etl.load` first")
+    if not db_path.exists():
+        raise RuntimeError(f"DuckDB file {db_path} does not exist — run `python -m prozorro.etl.transform` first")
+
+    logger.info("Loading embedding model and Chroma collection (once, at startup)...")
+    client = chromadb.PersistentClient(path=str(chroma_path))
+    collection = client.get_collection(config.COLLECTION_NAME)
+    embedder = Embedder(config.EMBEDDING_MODEL)
+
+    llm_client.health_check()
+
+    bot = Bot(token=token)
+    dp = Dispatcher()
+    dp.message.register(handlers.cmd_start, CommandStart())
+    dp.message.register(handlers.cmd_stats, Command("stats"))
+    dp.message.register(handlers.cmd_analyze, Command("analyze"))
+    dp.message.register(handlers.cmd_schemes, Command("schemes"))
+    # Button handlers must be registered before the generic text handler —
+    # aiogram dispatches to the first handler whose filters match, and
+    # these exact-text filters would otherwise never be reached.
+    dp.message.register(handlers.handle_mode_button, F.text.in_({BTN_SQL, BTN_RAG}))
+    dp.message.register(handlers.handle_anomaly_button, F.text == BTN_ANOMALY)
+    dp.message.register(handlers.cmd_schemes, F.text == BTN_SCHEMES)
+    dp.message.register(handlers.handle_query, F.text)
+    dp.callback_query.register(handlers.handle_scheme_callback, F.data.startswith("scheme:"))
+
+    start_scheduler()
+    schedule_catch_up_if_stale(db_path)
+
+    logger.info("Bot starting polling...")
+    await dp.start_polling(bot, collection=collection, embedder=embedder, db_path=db_path, llm_model=llm_model)
+
+
+def run() -> None:
+    asyncio.run(main())

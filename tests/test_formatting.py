@@ -1,15 +1,12 @@
 import pandas as pd
 
-import rag_query
-from investigations import _collect_known_tender_numbers
-from rag_query import (
-    build_context,
-    escape_markdown_v1,
-    flag_ungrounded_measurements,
-    linkify_known_tenders,
-    strip_fabricated_links,
-)
-from telegram_bot import split_message
+from bot.formatting import split_message
+from prozorro import config
+from prozorro.formatting.links import linkify_known_tenders, strip_fabricated_links
+from prozorro.formatting.markdown import escape_markdown_v1
+from prozorro.investigations.pipeline import collect_known_tender_numbers
+from prozorro.vector.guards import flag_ungrounded_measurements
+from prozorro.vector.retrieve import build_context
 
 TID = "UA-2026-08-14-009530-a"
 
@@ -54,8 +51,8 @@ def test_currency_g_rn_is_not_a_measurement():
 
 
 def test_build_context_applies_relevance_threshold():
-    near = {"text": "близько", "metadata": {}, "distance": rag_query.RELEVANCE_THRESHOLD - 0.01}
-    far = {"text": "далеко", "metadata": {}, "distance": rag_query.RELEVANCE_THRESHOLD + 0.2}
+    near = {"text": "близько", "metadata": {}, "distance": config.RELEVANCE_THRESHOLD - 0.01}
+    far = {"text": "далеко", "metadata": {}, "distance": config.RELEVANCE_THRESHOLD + 0.2}
     text, relevant = build_context([near, far])
     assert relevant == [near]
     assert "близько" in text and "далеко" not in text
@@ -72,9 +69,9 @@ def test_split_message_short_text_untouched():
     assert split_message("hi", limit=100) == ["hi"]
 
 
-def test_collect_known_tender_numbers_handles_both_shapes():
+def testcollect_known_tender_numbers_handles_both_shapes():
     agg = pd.DataFrame({"tender_numbers": ["A-1, A-2", None]})
     single = pd.DataFrame({"tender_number": ["B-1", "B-2"]})
-    assert _collect_known_tender_numbers(agg) == {"A-1", "A-2"}
-    assert _collect_known_tender_numbers(single) == {"B-1", "B-2"}
-    assert _collect_known_tender_numbers(pd.DataFrame({"x": [1]})) == set()
+    assert collect_known_tender_numbers(agg) == {"A-1", "A-2"}
+    assert collect_known_tender_numbers(single) == {"B-1", "B-2"}
+    assert collect_known_tender_numbers(pd.DataFrame({"x": [1]})) == set()

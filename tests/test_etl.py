@@ -5,9 +5,8 @@ from datetime import UTC, datetime, timedelta
 import duckdb
 import pandas as pd
 
-import raw_store
-import update_data
-from transform_prozorro import finalize_dataframes
+from prozorro.etl import raw_store, update
+from prozorro.etl.transform import finalize_dataframes
 
 
 def _tenders(rows):
@@ -58,14 +57,14 @@ def _db_with_last_modified(path, ts):
 def test_hours_since_last_sync(tmp_path):
     db = tmp_path / "x.duckdb"
     _db_with_last_modified(db, datetime.now(UTC) - timedelta(hours=10))
-    assert 9.9 < update_data.hours_since_last_sync(db) < 10.2
+    assert 9.9 < update.hours_since_last_sync(db) < 10.2
 
 
 def test_hours_since_last_sync_without_baseline(tmp_path):
-    assert update_data.hours_since_last_sync(tmp_path / "missing.duckdb") is None
+    assert update.hours_since_last_sync(tmp_path / "missing.duckdb") is None
     empty = tmp_path / "empty.duckdb"
     _db_with_last_modified(empty, None)
-    assert update_data.hours_since_last_sync(empty) is None
+    assert update.hours_since_last_sync(empty) is None
 
 
 PAYLOAD = {"id": "abc", "title": "Дрони", "items": [{"description": "ж"}]}

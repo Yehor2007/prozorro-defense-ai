@@ -1,5 +1,4 @@
 """
-raw_store.py
 Reads and writes the raw per-tender JSON files under data/raw/.
 
 New files are written gzip-compressed (`<tender_id>.json.gz`, compact JSON);
@@ -14,7 +13,10 @@ import json
 import logging
 from pathlib import Path
 
-logger = logging.getLogger("prozorro_raw")
+from prozorro.config import RAW_DIR
+from prozorro.logging_setup import setup_logging
+
+logger = logging.getLogger(__name__)
 
 _GZ = ".json.gz"
 _PLAIN = ".json"
@@ -96,9 +98,9 @@ def compress_existing(raw_dir: Path | str) -> tuple[int, int]:
 if __name__ == "__main__":
     import argparse
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    setup_logging()
     parser = argparse.ArgumentParser(description="Compress existing plain raw JSON files in place.")
-    parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
+    parser.add_argument("--raw-dir", type=Path, default=RAW_DIR)
     args = parser.parse_args()
     n, saved = compress_existing(args.raw_dir)
     logger.info("Compressed %d files, saved %.1f MB", n, saved / 1e6)

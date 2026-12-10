@@ -1,5 +1,4 @@
 """
-transform_prozorro.py
 Step 2 of the Prozorro Defense AI Explorer ETL pipeline.
 
 Reads raw tender JSON dumped by the extraction step, flattens each tender
@@ -7,7 +6,7 @@ into a `tenders` row and its line items into `items` rows, and persists
 both as tables in a local DuckDB file.
 
 Usage:
-    python transform_prozorro.py --raw-dir data/raw --db-path data/prozorro.duckdb
+    python -m prozorro.etl.transform --raw-dir data/raw --db-path data/prozorro.duckdb
 """
 
 import argparse
@@ -20,10 +19,11 @@ from typing import Any
 import duckdb
 import pandas as pd
 
-import raw_store
+from prozorro.config import DB_PATH, RAW_DIR
+from prozorro.etl import raw_store
+from prozorro.logging_setup import setup_logging
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-logger = logging.getLogger("prozorro_transform")
+logger = logging.getLogger(__name__)
 
 
 # --------------------------------------------------------------------------
@@ -208,7 +208,7 @@ def load_raw_tenders(raw_dir: Path):
 
 def finalize_dataframes(df_tenders: pd.DataFrame, df_items: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """dtype cleanup, dedup, and derived-column computation — split out
-    from build_dataframes() so update_data.py's incremental merge can
+    from build_dataframes() so prozorro.etl.update's incremental merge can
     reuse the exact same logic on a concatenation of existing + freshly
     flattened rows, rather than re-deriving it. Safe to call with a mix
     of already-typed (e.g. read back from DuckDB) and raw string date
@@ -228,7 +228,7 @@ def finalize_dataframes(df_tenders: pd.DataFrame, df_items: pd.DataFrame) -> tup
 
     # Drop exact duplicate tender_ids (can happen if the same tender was
     # re-fetched across separate incremental-sync runs into separate files,
-    # or — for update_data.py's merge — appears in both the existing table
+    # or — for prozorro.etl.update's merge — appears in both the existing table
     # and the freshly re-fetched/updated batch). Keep the most recently
     # modified version.
     before = len(df_tenders)
@@ -301,9 +301,10 @@ def persist_to_duckdb(df_tenders: pd.DataFrame, df_items: pd.DataFrame, db_path:
 
 
 def main():
+    setup_logging()
     parser = argparse.ArgumentParser(description="Flatten raw Prozorro tender JSON into DuckDB tables.")
-    parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
-    parser.add_argument("--db-path", type=Path, default=Path("data/prozorro.duckdb"))
+    parser.add_argument("--raw-dir", type=Path, default=RAW_DIR)
+    parser.add_argument("--db-path", type=Path, default=DB_PATH)
     args = parser.parse_args()
 
     if not args.raw_dir.exists():

@@ -1,4 +1,4 @@
-# Runs telegram_bot.py. Does NOT bundle Ollama — see docker-compose.yml
+# Runs the Telegram bot (python -m bot). Does NOT bundle Ollama — see docker-compose.yml
 # for the two supported deployment modes (cheap VPS + OpenAI, or a
 # GPU host running Ollama either alongside this container or remotely).
 FROM python:3.13-slim
@@ -22,7 +22,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.14.0 \
     && pip install --no-cache-dir -r requirements.txt
 
-COPY *.py ./
+COPY prozorro ./prozorro
+COPY bot ./bot
+COPY cli.py ./
 
 # data/ (raw JSON + prozorro.duckdb) and chroma_db/ are volumes in
 # docker-compose.yml — created here so the container has somewhere to
@@ -33,4 +35,4 @@ RUN mkdir -p data/raw chroma_db
 # No .env is copied into the image — secrets come from docker-compose's
 # env_file at run time, never baked into a built image layer.
 
-CMD ["python", "telegram_bot.py"]
+CMD ["python", "-m", "bot"]

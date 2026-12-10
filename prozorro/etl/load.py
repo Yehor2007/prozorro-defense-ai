@@ -1,5 +1,4 @@
 """
-load_chroma.py
 Step 3 of the Prozorro Defense AI Explorer ETL pipeline.
 
 Reads the flattened `tenders` table from prozorro.duckdb, builds one
@@ -12,10 +11,10 @@ Install:
     pip install chromadb sentence-transformers duckdb pandas --break-system-packages
 
 Usage:
-    python load_chroma.py --db-path data/prozorro.duckdb --chroma-path chroma_db
+    python -m prozorro.etl.load --db-path data/prozorro.duckdb --chroma-path chroma_db
 
 Then try a query:
-    python load_chroma.py --query "дрони для розвідки понад 5 млн грн"
+    python -m prozorro.etl.load --query "дрони для розвідки понад 5 млн грн"
 """
 
 import argparse
@@ -29,16 +28,11 @@ import chromadb
 import duckdb
 import pandas as pd
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-logger = logging.getLogger("prozorro_load")
+from prozorro.config import CHROMA_PATH, COLLECTION_NAME, DB_PATH, EMBEDDING_MODEL
+from prozorro.logging_setup import setup_logging
+from prozorro.vector.embedder import Embedder
 
-# multilingual-e5-large: best quality for Ukrainian, ~1024-dim, needs a GPU
-# or patience on CPU. Swap to paraphrase-multilingual-mpnet-base-v2 (768-dim,
-# ~3x lighter/faster) if you want something snappier for local iteration —
-# both are free, local, and handle Ukrainian well.
-DEFAULT_MODEL = "intfloat/multilingual-e5-large"
-COLLECTION_NAME = "prozorro_tenders"
-
+logger = logging.getLogger(__name__)
 
 # --------------------------------------------------------------------------
 # Chunk construction
@@ -108,43 +102,6 @@ def sanitize_metadata(row: dict) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------
-# Embedding
-# --------------------------------------------------------------------------
-
-class Embedder:
-    """Wraps a sentence-transformers model with e5-style prefix handling.
-
-    e5 models (multilingual-e5-*) are trained with 'query: ' / 'passage: '
-    prefixes and retrieve noticeably worse without them. mpnet-style models
-    don't use prefixes at all — this handles both without special-casing
-    call sites.
-    """
-
-    def __init__(self, model_name: str = DEFAULT_MODEL):
-        logger.info("Loading embedding model %s (first run downloads it)...", model_name)
-        # Imported here, not at module top: sentence_transformers pulls in
-        # torch (seconds of import time, GBs of RAM), and most importers of
-        # this module (tests, the router, the CLI helpers) never embed.
-        from sentence_transformers import SentenceTransformer
-
-        self.model = SentenceTransformer(model_name)
-        self.uses_e5_prefix = "e5" in model_name.lower()
-        self.dim = self.model.get_sentence_embedding_dimension()
-        logger.info("Model loaded, embedding dim = %d", self.dim)
-
-    def embed_passages(self, texts: list[str], batch_size: int = 32) -> list[list[float]]:
-        prefixed = [f"passage: {t}" for t in texts] if self.uses_e5_prefix else texts
-        vecs = self.model.encode(
-            prefixed, batch_size=batch_size, normalize_embeddings=True, show_progress_bar=True
-        )
-        return vecs.tolist()
-
-    def embed_query(self, text: str) -> list[float]:
-        prefixed = f"query: {text}" if self.uses_e5_prefix else text
-        return self.model.encode([prefixed], normalize_embeddings=True)[0].tolist()
-
-
-# --------------------------------------------------------------------------
 # Pipeline
 # --------------------------------------------------------------------------
 
@@ -157,7 +114,7 @@ def load_tenders(db_path: Path) -> pd.DataFrame:
 
 
 def load_tenders_by_ids(db_path: Path, tender_ids: list[str]) -> pd.DataFrame:
-    """Used by update_data.py's incremental path — only the touched
+    """Used by prozorro.etl.update's incremental path — only the touched
     tender_ids need re-embedding, not the whole table."""
     if not tender_ids:
         return pd.DataFrame()
@@ -173,7 +130,7 @@ def upsert_batch(collection, ids, embeddings, documents, metadatas):
 
 
 def embed_and_upsert(df: pd.DataFrame, collection, embedder: "Embedder", batch_size: int = 32) -> None:
-    """Shared by run_load (every tender) and update_data.py (just the
+    """Shared by run_load (every tender) and prozorro.etl.update (just the
     tenders that changed this run) — collection.upsert() is idempotent by
     ID either way, so re-embedding a subset never risks duplicates."""
     records = df.to_dict(orient="records")
@@ -231,10 +188,11 @@ def run_query(chroma_path: Path, model_name: str, query: str, top_k: int = 5):
 
 
 def main():
+    setup_logging()
     parser = argparse.ArgumentParser(description="Embed and load Prozorro tenders into ChromaDB.")
-    parser.add_argument("--db-path", type=Path, default=Path("data/prozorro.duckdb"))
-    parser.add_argument("--chroma-path", type=Path, default=Path("chroma_db"))
-    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--db-path", type=Path, default=DB_PATH)
+    parser.add_argument("--chroma-path", type=Path, default=CHROMA_PATH)
+    parser.add_argument("--model", default=EMBEDDING_MODEL)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--query", type=str, default=None, help="Skip loading, just run a similarity search")
     parser.add_argument("--top-k", type=int, default=5)
@@ -245,7 +203,7 @@ def main():
         return
 
     if not args.db_path.exists():
-        logger.error("DuckDB file %s does not exist — run transform_prozorro.py first", args.db_path)
+        logger.error("DuckDB file %s does not exist — run `python -m prozorro.etl.transform` first", args.db_path)
         sys.exit(1)
 
     run_load(args.db_path, args.chroma_path, args.model, args.batch_size)

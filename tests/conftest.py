@@ -33,7 +33,7 @@ def tmp_db(tmp_path):
 
 
 class ScriptedLLM:
-    """Stands in for llm_client.chat: returns queued replies in order and
+    """Stands in for prozorro.llm.client.chat: returns queued replies in order and
     records every call, so a test can assert on how many LLM calls a
     pipeline made and what it sent."""
 

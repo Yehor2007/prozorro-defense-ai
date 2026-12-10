@@ -1,13 +1,11 @@
 import time
-from pathlib import Path
 
 import requests
 
-import raw_store
+from prozorro.config import RAW_DIR
+from prozorro.etl import raw_store
 
 BASE_URL = "https://public-api.prozorro.gov.ua/api/2.5"
-RAW_DIR = Path("data/raw")
-RAW_DIR.mkdir(parents=True, exist_ok=True)
 
 # CPV prefixes we care about (defense-adjacent, non-classified)
 TARGET_CPV_PREFIXES = (
@@ -30,7 +28,7 @@ def _get_with_retry(url: str, **kwargs) -> requests.Response:
     requests.exceptions.RequestException, not just an HTTP error status)
     used to propagate straight out of both call sites below and crash the
     whole run. That's tolerable interactively, but not for an unattended
-    nightly job (see update_data.py) — one bad request from a multi-hour
+    nightly job (see prozorro.etl.update) — one bad request from a multi-hour
     walk shouldn't lose all the progress made so far. One retry after a
     short backoff, then let the caller's own except clause decide what to
     do (skip this tender, or give up)."""
@@ -105,12 +103,12 @@ def run_extraction(
 ) -> list[str]:
     """Returns the list of tender_ids actually written to disk (new
     ones, and — when overwrite=True — updated ones too), not just a count,
-    so callers like update_data.py know exactly which tenders to merge.
+    so callers like prozorro.etl.update know exactly which tenders to merge.
 
     `overwrite=False` (default, used for the historical backfill in
     __main__ below) skips a tender_id whose raw JSON already exists — a
     from-scratch crawl never needs to re-fetch something it already has.
-    `overwrite=True` (used by update_data.py) always re-fetches, since an
+    `overwrite=True` (used by prozorro.etl.update) always re-fetches, since an
     incremental sync only ever visits a tender_id because it's brand new
     or was modified since the last sync — the on-disk copy, if any, is
     exactly the stale data we're trying to refresh.
@@ -151,9 +149,13 @@ def run_extraction(
     return saved_ids
 
 
-if __name__ == "__main__":
+def main() -> None:
     # descending=True walks from today backward, so this naturally pulls
     # the most recent 5000 defense-relevant tenders rather than the oldest
     # ones — no date cutoff needed, since "most recent" is the traversal
     # order itself, not a filter on top of it.
     run_extraction(limit=5000, descending=True)
+
+
+if __name__ == "__main__":
+    main()

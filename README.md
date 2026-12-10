@@ -36,7 +36,7 @@ An anti-corruption investigative assistant for Ukrainian defense procurement dat
 - **Zero-injection-surface parameter binding** — the three built-in corruption-detection templates (tender-splitting, supplier-monopoly, and overpricing analysis) never string-interpolate LLM output into SQL; every extracted parameter is bound as a real query parameter.
 - **Deterministic evidence linking** — the LLM never generates links itself. Every tender ID cited in a response is cross-checked in code against what was actually retrieved before being turned into a clickable source link, eliminating hallucinated references by construction.
 - **Incremental ETL pipeline** — a resumable, idempotent data pipeline (extract → transform → load) that syncs only new or modified records since the last run, instead of re-processing the full dataset on every update.
-- **Provider-agnostic LLM abstraction** — a single internal interface (`llm_client.py`) switches between a locally-hosted open-weight model (Ollama) and a hosted API (OpenAI) via one environment variable, with zero changes to calling code.
+- **Provider-agnostic LLM abstraction** — a single internal interface (`prozorro/llm/client.py`) switches between a locally-hosted open-weight model (Ollama) and a hosted API (OpenAI) via one environment variable, with zero changes to calling code.
 - **Self-healing job scheduler** — nightly data refreshes run via `APScheduler`, with a startup staleness check that automatically triggers a catch-up sync if a scheduled run was silently missed (e.g., after a host restart) — a real production failure mode identified and fixed through live testing.
 - **Containerized, production-deployed** — packaged with `Docker` and `docker-compose`, pinned dependency versions for reproducible builds, and currently running unattended on a cloud VPS.
 
@@ -112,9 +112,9 @@ cp .env.example .env
 #   LLM_PROVIDER=ollama                              (requires a local/remote Ollama host)
 
 # build the dataset once (extract -> transform -> load)
-python extract_prozorro.py
-python transform_prozorro.py
-python load_chroma.py
+python -m prozorro.etl.extract
+python -m prozorro.etl.transform
+python -m prozorro.etl.load
 
 # launch
 docker compose up -d --build
@@ -122,6 +122,23 @@ docker compose logs -f bot
 ```
 
 Nightly incremental data syncs and startup staleness recovery run automatically once the container is live — no manual intervention required post-deployment. See `DEPLOY.md` for GPU/remote-Ollama variants and additional operational detail, and `CONTEXT.md` for the full engineering log of every issue found and fixed through live testing on the deployed system.
+
+## Project layout
+
+```
+prozorro/              the engine (no Telegram dependency)
+  config.py            every path, env read and tunable constant
+  llm/                 provider-agnostic chat client (Ollama / OpenAI)
+  routing/             router: follow-up -> investigation -> SQL -> vector
+  sql/                 prompts, generation, validation gate, execution, narration
+  vector/              embedder, retrieval, grounding guards, vector answer
+  investigations/      the three hardcoded corruption-pattern templates
+  formatting/          link / markdown helpers (one copy, shared)
+  etl/                 extract -> transform -> load, incremental update, raw store
+bot/                   Telegram interface (python -m bot)
+cli.py                 same engine from a terminal
+tests/                 unit tests (no network, no LLM, no model download)
+```
 
 ## Development
 
