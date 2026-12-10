@@ -110,3 +110,9 @@ def test_compress_existing_leaves_corrupt_file_alone(tmp_path):
     bad.write_text("{not json")
     n, _ = raw_store.compress_existing(tmp_path)
     assert n == 0 and bad.exists()
+
+
+def test_helpers_accept_plain_string_directories(tmp_path):
+    out = raw_store.write_raw(str(tmp_path), "abc", PAYLOAD)
+    assert raw_store.raw_path(str(tmp_path), "abc") == out
+    assert [p.name for p in raw_store.list_raw_files(str(tmp_path))] == ["abc.json.gz"]

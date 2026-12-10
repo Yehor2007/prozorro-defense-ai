@@ -20,8 +20,9 @@ _GZ = ".json.gz"
 _PLAIN = ".json"
 
 
-def raw_path(raw_dir: Path, tender_id: str) -> Path | None:
+def raw_path(raw_dir: Path | str, tender_id: str) -> Path | None:
     """Existing file for this tender (.gz preferred), or None."""
+    raw_dir = Path(raw_dir)
     for suffix in (_GZ, _PLAIN):
         p = raw_dir / f"{tender_id}{suffix}"
         if p.exists():
@@ -42,7 +43,8 @@ def read_raw(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def write_raw(raw_dir: Path, tender_id: str, payload: dict, remove_plain: bool = True) -> Path:
+def write_raw(raw_dir: Path | str, tender_id: str, payload: dict, remove_plain: bool = True) -> Path:
+    raw_dir = Path(raw_dir)
     raw_dir.mkdir(parents=True, exist_ok=True)
     out = raw_dir / f"{tender_id}{_GZ}"
     tmp = out.with_suffix(out.suffix + ".tmp")
@@ -56,8 +58,9 @@ def write_raw(raw_dir: Path, tender_id: str, payload: dict, remove_plain: bool =
     return out
 
 
-def list_raw_files(raw_dir: Path) -> list[Path]:
+def list_raw_files(raw_dir: Path | str) -> list[Path]:
     """One path per tender (the .gz when both exist), sorted by name."""
+    raw_dir = Path(raw_dir)
     chosen: dict[str, Path] = {}
     for p in raw_dir.glob(f"*{_PLAIN}"):
         chosen[p.name.removesuffix(_PLAIN)] = p
@@ -66,10 +69,11 @@ def list_raw_files(raw_dir: Path) -> list[Path]:
     return [chosen[k] for k in sorted(chosen)]
 
 
-def compress_existing(raw_dir: Path) -> tuple[int, int]:
+def compress_existing(raw_dir: Path | str) -> tuple[int, int]:
     """Compress every plain .json in place. Returns (files, bytes_saved).
     Each file is verified by reading the .gz back before the original is
     removed, and a failure leaves the original untouched."""
+    raw_dir = Path(raw_dir)
     converted = saved = 0
     for plain in sorted(raw_dir.glob(f"*{_PLAIN}")):
         tender_id = plain.name.removesuffix(_PLAIN)
