@@ -32,11 +32,29 @@ from bot import handlers
 from bot.keyboards import BTN_ANOMALY, BTN_CHARTS, BTN_RAG, BTN_SCHEMES, BTN_SQL
 from bot.scheduler import schedule_catch_up_if_stale, start_scheduler
 from prozorro import config
+from prozorro.db import DatabaseBusyError, connect_rw
+from prozorro.etl import store
 from prozorro.llm import client as llm_client
 from prozorro.logging_setup import setup_logging
 from prozorro.vector.embedder import Embedder
 
 logger = logging.getLogger(__name__)
+
+
+def migrate_database(db_path) -> None:
+    """Bring an older database up to the current schema (primary keys, bids/lots,
+    new columns) before serving. Cheap and a no-op once migrated. If the file is
+    busy (a sync from another process), the bot still starts: the SQL path copes
+    with missing tables and the next merge migrates."""
+    try:
+        con = connect_rw(db_path)
+    except DatabaseBusyError:
+        logger.warning("Database busy at startup — schema migration deferred to the next sync")
+        return
+    try:
+        store.ensure_schema(con)
+    finally:
+        con.close()
 
 
 async def main() -> None:
@@ -55,6 +73,8 @@ async def main() -> None:
         raise RuntimeError(f"Chroma path {chroma_path} does not exist — run `python -m prozorro.etl.load` first")
     if not db_path.exists():
         raise RuntimeError(f"DuckDB file {db_path} does not exist — run `python -m prozorro.etl.transform` first")
+
+    migrate_database(db_path)
 
     logger.info("Loading embedding model and Chroma collection (once, at startup)...")
     client = chromadb.PersistentClient(path=str(chroma_path))

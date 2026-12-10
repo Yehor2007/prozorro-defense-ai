@@ -1,27 +1,22 @@
 """
 Step 2 of the Prozorro Defense AI Explorer ETL pipeline.
 
-Reads raw tender JSON dumped by the extraction step, flattens each tender
-into a `tenders` row and its line items into `items` rows, and persists
-both as tables in a local DuckDB file.
+Flattens a raw tender (as saved by the extraction step) into a `tenders` row
+plus `items`, `bids` and `lots` rows, and cleans them. Writing to DuckDB —
+schema, upsert, the chunked rebuild from raw files — lives in prozorro.etl.store.
 
-Usage:
-    python -m prozorro.etl.transform --raw-dir data/raw --db-path data/prozorro.duckdb
+Rebuild everything from the raw archive (bounded memory, any size):
+    python -m prozorro.etl.store --raw-dir data/raw --db-path data/prozorro.duckdb
 """
 
-import argparse
 import json
 import logging
-import sys
 from pathlib import Path
 from typing import Any
 
-import duckdb
 import pandas as pd
 
-from prozorro.config import DB_PATH, RAW_DIR
 from prozorro.etl import raw_store
-from prozorro.logging_setup import setup_logging
 
 logger = logging.getLogger(__name__)
 
@@ -100,12 +95,13 @@ def flatten_tender(tender: dict, source_file: str) -> dict:
         awarded_amount = to_float(a_value.get("amount"))
         awarded_currency = a_value.get("currency") or awarded_currency
 
-    supplier_name, supplier_edrpou = None, None
+    supplier_name, supplier_edrpou, supplier_scale = None, None, None
     if award is not None:
         suppliers = award.get("suppliers") or []
         if suppliers:
             supplier_name = suppliers[0].get("name")
             supplier_edrpou = safe_get(suppliers[0], "identifier", "id")
+            supplier_scale = suppliers[0].get("scale")  # micro / small / mid / large — the SME signal
 
     items = tender.get("items") or []
     first_classification = safe_get(items[0] if items else {}, "classification", default={}) or {}
@@ -139,6 +135,15 @@ def flatten_tender(tender: dict, source_file: str) -> dict:
         "buyer_kind": buyer.get("kind"),  # e.g. "defense" — cleaner relevance signal than CPV/keyword guessing
         "buyer_region": buyer_address.get("region"),
         "buyer_country": buyer_address.get("countryName"),
+        # --- timeline and competition detail (V19) ---
+        "tender_period_start": safe_get(tender, "tenderPeriod", "startDate"),
+        "tender_period_end": safe_get(tender, "tenderPeriod", "endDate"),
+        "award_date": (award or {}).get("date"),
+        "contract_date": (contract or {}).get("date"),
+        # dateSigned is filled on only ~16% of contracts (45 of 286 in a 400-tender sample) — never assume it.
+        "contract_signed_date": (contract or {}).get("dateSigned"),
+        "n_lots": len(tender.get("lots") or []),
+        "supplier_scale": supplier_scale,
         "source_file": source_file,
     }
 
@@ -146,7 +151,7 @@ def flatten_tender(tender: dict, source_file: str) -> dict:
 def flatten_items(tender: dict, source_file: str) -> list[dict]:
     tender_id = tender.get("id")
     rows = []
-    for item in tender.get("items") or []:
+    for position, item in enumerate(tender.get("items") or []):
         classification = item.get("classification") or {}
         unit = item.get("unit") or {}
         unit_value = unit.get("value") or {}  # frequently absent — Prozorro doesn't require per-unit price at tender stage
@@ -158,7 +163,7 @@ def flatten_items(tender: dict, source_file: str) -> list[dict]:
 
         rows.append({
             "tender_id": tender_id,
-            "item_id": item.get("id"),
+            "item_id": item.get("id") or f"pos{position}",  # a primary-key part: never NULL
             "description": item.get("description"),
             "cpv": classification.get("id"),
             "cpv_description": classification.get("description"),
@@ -177,16 +182,85 @@ def flatten_items(tender: dict, source_file: str) -> list[dict]:
     return rows
 
 
+def _bid_amount(bid: dict) -> float | None:
+    """The offered price: the bid's own value, or — for a bid expressed per lot — the
+    sum of its lot values. Prozorro hides the value on some procedures until the
+    auction, so None is a normal, common answer (86 of 156 bids had one)."""
+    direct = to_float(safe_get(bid, "value", "amount"))
+    if direct is not None:
+        return direct
+    lot_amounts = [to_float(safe_get(lv, "value", "amount")) for lv in bid.get("lotValues") or []]
+    lot_amounts = [a for a in lot_amounts if a is not None]
+    return sum(lot_amounts) if lot_amounts else None
+
+
+def _bid_currency(bid: dict) -> str | None:
+    direct = safe_get(bid, "value", "currency")
+    if direct:
+        return direct
+    for lot_value in bid.get("lotValues") or []:
+        currency = safe_get(lot_value, "value", "currency")
+        if currency:
+            return currency
+    return None
+
+
+def flatten_bids(tender: dict, source_file: str) -> list[dict]:
+    tender_id = tender.get("id")
+    winning_bids = {
+        a.get("bid_id") for a in (tender.get("awards") or []) if a.get("status") == "active" and a.get("bid_id")
+    }
+    rows = []
+    for position, bid in enumerate(tender.get("bids") or []):
+        tenderers = bid.get("tenderers") or []
+        first = tenderers[0] if tenderers else {}
+        bid_id = bid.get("id") or f"pos{position}"
+        rows.append({
+            "tender_id": tender_id,
+            "bid_id": bid_id,
+            "bid_date": bid.get("date") or bid.get("submissionDate"),
+            "bid_status": bid.get("status"),
+            "bidder_name": first.get("name"),
+            "bidder_edrpou": safe_get(first, "identifier", "id"),
+            "bidder_scale": first.get("scale"),
+            "amount": _bid_amount(bid),
+            "currency": _bid_currency(bid),
+            "is_winner": bid_id in winning_bids,
+            "source_file": source_file,
+        })
+    return rows
+
+
+def flatten_lots(tender: dict, source_file: str) -> list[dict]:
+    tender_id = tender.get("id")
+    rows = []
+    for position, lot in enumerate(tender.get("lots") or []):
+        rows.append({
+            "tender_id": tender_id,
+            "lot_id": lot.get("id") or f"pos{position}",
+            "title": lot.get("title"),
+            "status": lot.get("status"),
+            "amount": to_float(safe_get(lot, "value", "amount")),
+            "currency": safe_get(lot, "value", "currency"),
+            "source_file": source_file,
+        })
+    return rows
+
+
 # --------------------------------------------------------------------------
 # Pipeline
 # --------------------------------------------------------------------------
 
 def load_raw_tenders(raw_dir: Path):
-    """Yield (tender_dict, filename) pairs, skipping unparseable files."""
+    """Yield (tender_dict, filename) pairs for a whole archive, skipping unparseable files."""
     files = raw_store.list_raw_files(raw_dir)
     if not files:
         logger.warning("No JSON files found in %s", raw_dir)
+    yield from load_raw_tenders_from(files)
 
+
+def load_raw_tenders_from(files):
+    """Same, for an explicit list of raw files (a chunk)."""
     for path in files:
         try:
             raw = raw_store.read_raw(path)
@@ -254,117 +328,95 @@ def compute_price_deviation(df: pd.DataFrame) -> pd.Series:
     return deviation.where(size >= MIN_PEER_GROUP).clip(lower=-100.0, upper=MAX_DEVIATION_PCT)
 
 
-def finalize_dataframes(df_tenders: pd.DataFrame, df_items: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """dtype cleanup, dedup, and derived-column computation — split out
-    from build_dataframes() so prozorro.etl.update's incremental merge can
-    reuse the exact same logic on a concatenation of existing + freshly
-    flattened rows, rather than re-deriving it. Safe to call with a mix
-    of already-typed (e.g. read back from DuckDB) and raw string date
-    columns — pd.to_datetime handles both in the same column."""
-    if df_tenders.empty:
-        return df_tenders, df_items
+DATE_COLUMNS = (
+    "date_created", "date_modified", "notice_publication_date",
+    "tender_period_start", "tender_period_end", "award_date", "contract_date", "contract_signed_date",
+)
 
-    # --- dtype cleanup ---
-    for col in ("date_created", "date_modified", "notice_publication_date"):
-        df_tenders[col] = pd.to_datetime(df_tenders[col], errors="coerce", utc=True)
+
+def clean_tenders(df: pd.DataFrame) -> pd.DataFrame:
+    """dtype cleanup, identifier hygiene, dedup and the row-local derived columns.
+    Everything here depends only on a tender's own row, so it is safe to run on one
+    chunk at a time. (The price deviation compares a tender with its peers across
+    the WHOLE table, so it is computed separately — store.refresh_price_deviation.)
+
+    Safe to call with a mix of already-typed and raw string date columns —
+    pd.to_datetime handles both in the same column."""
+    if df.empty:
+        return df
+
+    for col in DATE_COLUMNS:
+        if col not in df.columns:
+            df[col] = None
+        df[col] = pd.to_datetime(df[col], errors="coerce", utc=True)
 
     for col in ("budget_amount", "awarded_amount"):
-        df_tenders[col] = pd.to_numeric(df_tenders[col], errors="coerce")
+        df[col] = pd.to_numeric(df[col], errors="coerce")
 
-    for col in ("n_items", "n_bids", "n_awards", "n_contracts"):
-        df_tenders[col] = pd.to_numeric(df_tenders[col], errors="coerce").astype("Int64")
+    for col in ("n_items", "n_bids", "n_awards", "n_contracts", "n_lots"):
+        if col not in df.columns:
+            df[col] = None
+        df[col] = pd.to_numeric(df[col], errors="coerce").astype("Int64")
 
-    # Drop exact duplicate tender_ids (can happen if the same tender was
-    # re-fetched across separate incremental-sync runs into separate files,
-    # or — for prozorro.etl.update's merge — appears in both the existing table
-    # and the freshly re-fetched/updated batch). Keep the most recently
-    # modified version.
-    before = len(df_tenders)
-    df_tenders = df_tenders.sort_values("date_modified").drop_duplicates(subset="tender_id", keep="last")
-    if len(df_tenders) < before:
-        logger.info("Dropped %d duplicate tender rows", before - len(df_tenders))
+    # Drop exact duplicate tender_ids (the same tender re-fetched across separate
+    # sync runs). Keep the most recently modified version.
+    before = len(df)
+    df = df.sort_values("date_modified").drop_duplicates(subset="tender_id", keep="last")
+    if len(df) < before:
+        logger.info("Dropped %d duplicate tender rows", before - len(df))
 
     # Identifier hygiene: the EDRPOU field is free text on the Prozorro side — 247 live
     # rows had spaces/tabs around the code, splitting ~150 suppliers into two groups.
     for col in ("supplier_edrpou", "buyer_edrpou"):
-        df_tenders[col] = df_tenders[col].map(_clean_identifier)
+        df[col] = df[col].map(_clean_identifier)
 
-    df_tenders["price_deviation_pct"] = compute_price_deviation(df_tenders)
-
-    if not df_items.empty:
-        for col in ("quantity", "unit_amount", "line_total"):
-            df_items[col] = pd.to_numeric(df_items[col], errors="coerce")
-        df_items["delivery_end_date"] = pd.to_datetime(df_items["delivery_end_date"], errors="coerce", utc=True)
-        df_items = df_items.drop_duplicates(subset=["tender_id", "item_id"], keep="last")
-
-    return df_tenders, df_items
+    # How long bidders had to respond. Very short windows are a classic red flag
+    # (see the planned "short bidding window" investigation); NaN when either end is missing.
+    df["bidding_days"] = (df["tender_period_end"] - df["tender_period_start"]).dt.total_seconds() / 86400
+    return df.reset_index(drop=True)
 
 
-def build_dataframes(raw_dir: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
-    tender_rows, item_rows = [], []
-    n_ok, n_failed = 0, 0
-
-    for tender, fname in load_raw_tenders(raw_dir):
-        try:
-            tender_rows.append(flatten_tender(tender, fname))
-            item_rows.extend(flatten_items(tender, fname))
-            n_ok += 1
-        except Exception as e:
-            # Never let one malformed tender kill the whole batch.
-            logger.error("Failed to flatten %s: %s", fname, e)
-            n_failed += 1
-
-    logger.info("Flattened %d tenders (%d failed) from %s", n_ok, n_failed, raw_dir)
-
-    df_tenders = pd.DataFrame(tender_rows)
-    df_items = pd.DataFrame(item_rows)
-
-    if df_tenders.empty:
-        logger.warning("No tenders produced — resulting DataFrame is empty")
-        return df_tenders, df_items
-
-    return finalize_dataframes(df_tenders, df_items)
+def clean_items(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty:
+        return df
+    for col in ("quantity", "unit_amount", "line_total"):
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    df["delivery_end_date"] = pd.to_datetime(df["delivery_end_date"], errors="coerce", utc=True)
+    return df.drop_duplicates(subset=["tender_id", "item_id"], keep="last").reset_index(drop=True)
 
 
-def persist_to_duckdb(df_tenders: pd.DataFrame, df_items: pd.DataFrame, db_path: Path):
-    con = duckdb.connect(str(db_path))
-    con.execute("CREATE OR REPLACE TABLE tenders AS SELECT * FROM df_tenders")
-    con.execute("CREATE OR REPLACE TABLE items AS SELECT * FROM df_items")
-
-    # Sanity check: catches ETL bugs early (e.g. a dedup step that didn't work).
-    dup_check = con.execute(
-        "SELECT tender_id, COUNT(*) c FROM tenders GROUP BY tender_id HAVING c > 1"
-    ).fetchdf()
-    if not dup_check.empty:
-        logger.warning("Duplicate tender_id values remain in tenders table: %d", len(dup_check))
-
-    n_tenders = con.execute("SELECT COUNT(*) FROM tenders").fetchone()[0]
-    n_items = con.execute("SELECT COUNT(*) FROM items").fetchone()[0]
-    logger.info("Persisted %d tenders and %d items to %s", n_tenders, n_items, db_path)
-    con.close()
+def clean_bids(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty:
+        return df
+    df["bid_date"] = pd.to_datetime(df["bid_date"], errors="coerce", utc=True)
+    df["amount"] = pd.to_numeric(df["amount"], errors="coerce")
+    for col in ("bidder_edrpou",):
+        df[col] = df[col].map(_clean_identifier)
+    return df.drop_duplicates(subset=["tender_id", "bid_id"], keep="last").reset_index(drop=True)
 
 
-def main():
-    setup_logging()
-    parser = argparse.ArgumentParser(description="Flatten raw Prozorro tender JSON into DuckDB tables.")
-    parser.add_argument("--raw-dir", type=Path, default=RAW_DIR)
-    parser.add_argument("--db-path", type=Path, default=DB_PATH)
-    args = parser.parse_args()
-
-    if not args.raw_dir.exists():
-        logger.error("Raw directory %s does not exist", args.raw_dir)
-        sys.exit(1)
-
-    args.db_path.parent.mkdir(parents=True, exist_ok=True)
-
-    df_tenders, df_items = build_dataframes(args.raw_dir)
-
-    if df_tenders.empty:
-        logger.error("No tenders to persist — aborting")
-        sys.exit(1)
-
-    persist_to_duckdb(df_tenders, df_items, args.db_path)
+def clean_lots(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty:
+        return df
+    df["amount"] = pd.to_numeric(df["amount"], errors="coerce")
+    return df.drop_duplicates(subset=["tender_id", "lot_id"], keep="last").reset_index(drop=True)
 
 
-if __name__ == "__main__":
-    main()
+def flatten_all(tender: dict, source_file: str) -> tuple[dict, list[dict], list[dict], list[dict]]:
+    """One raw tender -> (tender row, item rows, bid rows, lot rows)."""
+    return (
+        flatten_tender(tender, source_file),
+        flatten_items(tender, source_file),
+        flatten_bids(tender, source_file),
+        flatten_lots(tender, source_file),
+    )
+
+
+def frames_from_rows(tender_rows, item_rows, bid_rows, lot_rows):
+    """Flattened rows -> cleaned DataFrames, ready for store.upsert."""
+    return (
+        clean_tenders(pd.DataFrame(tender_rows)),
+        clean_items(pd.DataFrame(item_rows)),
+        clean_bids(pd.DataFrame(bid_rows)),
+        clean_lots(pd.DataFrame(lot_rows)),
+    )

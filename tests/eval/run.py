@@ -163,13 +163,33 @@ def run_checks(case: dict, answer: str, route: str | None, db_path: Path) -> lis
     return failures
 
 
+def unmet_requirement(requires: str | None, db_path: Path, can_memory: bool) -> str | None:
+    """None when the case can run; otherwise why not (reported as 'unsupported', not a failure)."""
+    if requires is None:
+        return None
+    if requires == "memory":
+        return None if can_memory else "conversation memory not implemented in this code"
+    probe = {
+        "timeline": "SELECT COUNT(bidding_days) FROM tenders",   # tender-period columns filled by a rebuild
+        "bids": "SELECT COUNT(*) FROM bids",
+    }.get(requires)
+    if probe is None:
+        return f"unknown requirement {requires!r}"
+    try:
+        have = ref_scalar(db_path, probe)
+    except Exception:
+        have = 0  # table/column does not exist yet
+    return None if have else f"database has no {requires} data yet (rebuild from raw: python -m prozorro.etl.store)"
+
+
 def run_case(case, rec, collection, embedder, db_path, can_memory):
     query = case["query"]
     if case.get("fill"):
         query = query.format(**{k: ref_scalar(db_path, sql) for k, sql in case["fill"].items()})
 
-    if case.get("requires") == "memory" and not can_memory:
-        return {"status": "unsupported", "detail": "conversation memory not implemented in this code"}
+    missing = unmet_requirement(case.get("requires"), db_path, can_memory)
+    if missing:
+        return {"status": "unsupported", "detail": missing}
 
     kwargs = {}
     if can_memory and case.get("history"):

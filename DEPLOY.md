@@ -47,7 +47,7 @@ rather than an unbounded crawl from 2015) if `data/prozorro.duckdb`
 doesn't exist yet or has no tenders. Run the one-time backfill first:
 
 ```bash
-python -m prozorro.etl.extract && python -m prozorro.etl.transform && python -m prozorro.etl.load
+python -m prozorro.etl.extract && python -m prozorro.etl.store && python -m prozorro.etl.load
 ```
 
 ## 2. LLM provider

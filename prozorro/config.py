@@ -88,7 +88,7 @@ RELEVANCE_THRESHOLD = 0.20
 # --------------------------------------------------------------------------
 # SQL path
 # --------------------------------------------------------------------------
-ALLOWED_TABLES = {"tenders", "items"}
+ALLOWED_TABLES = {"tenders", "items", "bids", "lots"}
 MAX_SQL_ATTEMPTS = 3
 
 # Minimum comparison-group size for an average to be treated as meaningful

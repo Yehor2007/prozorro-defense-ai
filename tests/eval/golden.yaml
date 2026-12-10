@@ -11,7 +11,7 @@
 #   route     the path the answer must take (a string, or a list of acceptable ones):
 #             sql | vector | followup | investigation:splitting | investigation:monopoly | investigation:overpricing
 #   history   optional prior exchanges [{q, a}] (conversation-memory cases)
-#   requires  optional feature gate; the case is reported "unsupported" (not a
+#   requires  optional feature gate (memory | timeline | bids); the case is reported "unsupported" (not a
 #             failure) on code that predates the feature. Values: memory
 #   stretch   true = informational only; reported but never counted as a failure
 #   checks    case-specific checks on top of the generic ones every case gets
@@ -252,6 +252,34 @@
   route: vector
   checks:
     - {type: contains_any, values: ["не знайшлося", "недостатньо", "не можна визначити", "не містить", "немає", "не вказан", "не згадує", "жоден"]}
+
+# ------------------------------------------------- competition, timeline, bidders
+- id: single-bid-count
+  query: "скільки тендерів мали лише одну пропозицію"
+  route: sql
+  checks:
+    - {type: number_near, sql: "SELECT COUNT(*) FROM tenders WHERE n_bids = 1", tol_pct: 2}
+
+- id: avg-bidding-days
+  query: "яка середня тривалість приймання пропозицій у днях"
+  route: sql
+  requires: timeline
+  checks:
+    - {type: number_near, sql: "SELECT AVG(bidding_days) FROM tenders WHERE bidding_days IS NOT NULL", tol_pct: 5}
+
+- id: sme-winners
+  query: "скільки тендерів виграли мікро- або малі підприємства"
+  route: sql
+  requires: timeline
+  checks:
+    - {type: number_near, sql: "SELECT COUNT(*) FROM tenders WHERE supplier_scale IN ('micro', 'small')", tol_pct: 5}
+
+- id: bidders-total
+  query: "скільки всього пропозицій подали учасники"
+  route: sql
+  requires: bids
+  checks:
+    - {type: number_near, sql: "SELECT COUNT(*) FROM bids", tol_pct: 2}
 
 # ------------------------------------------------------- follow-ups / memory
 - id: followup-without-history

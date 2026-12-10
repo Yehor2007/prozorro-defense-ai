@@ -6,7 +6,7 @@ import duckdb
 import pandas as pd
 
 from prozorro.etl import raw_store, update
-from prozorro.etl.transform import finalize_dataframes
+from prozorro.etl.transform import clean_tenders, compute_price_deviation
 
 
 def _tenders(rows):
@@ -19,12 +19,12 @@ def _tenders(rows):
     return pd.DataFrame([{**base, **r} for r in rows])
 
 
-def test_finalize_keeps_latest_version_of_duplicate_tender():
+def test_clean_keeps_latest_version_of_duplicate_tender():
     df = _tenders([
         {"tender_id": "a", "awarded_amount": 100.0, "date_modified": "2026-08-01"},
         {"tender_id": "a", "awarded_amount": 150.0, "date_modified": "2026-08-05"},
     ])
-    out, _ = finalize_dataframes(df, pd.DataFrame())
+    out = clean_tenders(df)
     assert len(out) == 1
     assert out.iloc[0]["awarded_amount"] == 150.0
 
@@ -34,8 +34,8 @@ def _group(amounts, **common):
 
 
 def _deviation(rows):
-    out, _ = finalize_dataframes(_tenders(rows), pd.DataFrame())
-    return out.set_index("tender_id")["price_deviation_pct"]
+    out = clean_tenders(_tenders(rows))
+    return pd.Series(compute_price_deviation(out).to_numpy(), index=out["tender_id"])
 
 
 def test_price_deviation_is_relative_to_the_peer_median():
@@ -72,21 +72,19 @@ def test_price_deviation_is_capped_and_ignores_missing_awards():
     assert pd.isna(dev["none"])
 
 
-def test_finalize_strips_edrpou_whitespace_so_one_company_is_one_group():
+def test_clean_strips_edrpou_whitespace_so_one_company_is_one_group():
     df = _tenders([
         {"tender_id": "a", "supplier_edrpou": " 12345678"},
         {"tender_id": "b", "supplier_edrpou": "12345678\t"},
         {"tender_id": "c", "supplier_edrpou": "   "},
     ])
-    out, _ = finalize_dataframes(df, pd.DataFrame())
-    out = out.set_index("tender_id")
+    out = clean_tenders(df).set_index("tender_id")
     assert out.loc["a", "supplier_edrpou"] == out.loc["b", "supplier_edrpou"] == "12345678"
     assert pd.isna(out.loc["c", "supplier_edrpou"])
 
 
-def test_finalize_empty_frames_pass_through():
-    t, i = finalize_dataframes(pd.DataFrame(), pd.DataFrame())
-    assert t.empty and i.empty
+def test_clean_empty_frame_passes_through():
+    assert clean_tenders(pd.DataFrame()).empty
 
 
 def _db_with_last_modified(path, ts):

@@ -113,7 +113,7 @@ cp .env.example .env
 
 # build the dataset once (extract -> transform -> load)
 python -m prozorro.etl.extract
-python -m prozorro.etl.transform
+python -m prozorro.etl.store      # flatten raw JSON -> DuckDB (chunked, idempotent)
 python -m prozorro.etl.load
 
 # launch

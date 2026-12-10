@@ -32,7 +32,7 @@ def test_case_ids_are_unique_and_slugs():
 def test_case_is_well_formed(case):
     assert case["query"].strip()
     assert set(expected_routes(case)) <= ROUTES
-    assert case.get("requires") in (None, "memory")
+    assert case.get("requires") in (None, "memory", "timeline", "bids")
     for chk in case.get("checks", []):
         assert chk["type"] in CHECK_TYPES
         if chk["type"] in ("number_near", "entity", "sql_positive"):

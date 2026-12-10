@@ -15,18 +15,13 @@ Design:
    (extract.run_extraction(..., overwrite=True)) — being in the
    window at all means it's either brand new or was modified since our
    last sync, so any on-disk copy could be stale.
-3. Merge into DuckDB by concatenating the existing tables with the
-   freshly flattened new/updated rows and re-running
-   transform.finalize_dataframes() over the combined whole —
-   that function already drops duplicate tender_ids keeping the most
-   recently modified version (it was written for exactly this "tender
-   re-fetched across separate sync runs" case), and recomputes
-   price_deviation_pct correctly across the full table (a new tender
-   landing in a CPV group can shift the group median for every tender in
-   it, not just itself). The API fetch — the genuinely slow, rate-limited
-   part — stays incremental; this local merge is cheap even as a full
-   recompute, since it only touches already-parsed, already-small data
-   (no re-fetching, no re-parsing thousands of raw JSON files).
+3. Merge into DuckDB with prozorro.etl.store.upsert: the touched tenders and all
+   their child rows (items, bids, lots) are replaced together in one transaction,
+   then the price deviation — which compares a tender with its peers, so one new
+   tender can move the median of a whole group — is recomputed from four small
+   columns. Nothing reads or rewrites the whole database any more (the previous
+   read-everything / CREATE OR REPLACE merge needed the full dataset, and its
+   copies, in memory). The API fetch stays the slow, rate-limited, incremental part.
 4. Re-embed and upsert ONLY the touched tenders into ChromaDB —
    collection.upsert() is idempotent by ID (see prozorro.etl.load), so this
    never creates duplicates or needs a delete step.
@@ -45,7 +40,6 @@ from datetime import datetime
 from pathlib import Path
 
 import chromadb
-import pandas as pd
 
 from prozorro.config import (
     CHROMA_PATH,
@@ -56,7 +50,7 @@ from prozorro.config import (
     RAW_DIR,
 )
 from prozorro.db import connect_ro, connect_rw
-from prozorro.etl import extract, load, raw_store, transform
+from prozorro.etl import extract, load, raw_store, store, transform
 from prozorro.logging_setup import setup_logging
 from prozorro.vector.embedder import Embedder
 
@@ -94,52 +88,45 @@ def hours_since_last_sync(db_path: Path) -> float | None:
     return (now - last).total_seconds() / 3600
 
 
-def flatten_tender_ids(tender_ids: list[str]) -> tuple[list[dict], list[dict]]:
-    tender_rows, item_rows = [], []
+def flatten_tender_ids(tender_ids: list[str]) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    """Raw JSON for these tenders -> (tender rows, item rows, bid rows, lot rows)."""
+    tender_rows, item_rows, bid_rows, lot_rows = [], [], [], []
     for tid in tender_ids:
         path = raw_store.raw_path(RAW_DIR, tid)
         if path is None:
             logger.warning("Expected raw JSON for %s but it's missing — skipping", tid)
             continue
         try:
-            raw = raw_store.read_raw(path)
-            source = raw_store.source_name(path)
-            tender_rows.append(transform.flatten_tender(raw, source))
-            item_rows.extend(transform.flatten_items(raw, source))
+            t_row, i_rows, b_rows, l_rows = transform.flatten_all(raw_store.read_raw(path), raw_store.source_name(path))
         except Exception as e:
             logger.error("Failed to flatten %s: %s", tid, e)
-    return tender_rows, item_rows
+            continue
+        tender_rows.append(t_row)
+        item_rows.extend(i_rows)
+        bid_rows.extend(b_rows)
+        lot_rows.extend(l_rows)
+    return tender_rows, item_rows, bid_rows, lot_rows
 
 
 def merge_into_duckdb(db_path: Path, tender_ids: list[str]) -> int:
-    """Merge the given (new or updated) tender_ids into DuckDB. Returns
-    the number of tender rows actually merged (0 if nothing flattened)."""
-    tender_rows, item_rows = flatten_tender_ids(tender_ids)
-    if not tender_rows:
+    """Upsert the given (new or updated) tenders and their items/bids/lots, then
+    refresh the cross-tender price deviation. Returns the number of tenders merged
+    (0 if nothing flattened)."""
+    rows = flatten_tender_ids(tender_ids)
+    if not rows[0]:
         return 0
-
-    new_tenders = pd.DataFrame(tender_rows)
-    new_items = pd.DataFrame(item_rows)
 
     con = connect_rw(db_path)
     try:
-        existing_tenders = con.execute("SELECT * FROM tenders").fetchdf()
-        existing_items = con.execute("SELECT * FROM items").fetchdf()
-
-        merged_tenders = pd.concat([existing_tenders, new_tenders], ignore_index=True)
-        merged_items = pd.concat([existing_items, new_items], ignore_index=True)
-        merged_tenders, merged_items = transform.finalize_dataframes(merged_tenders, merged_items)
-
-        con.execute("CREATE OR REPLACE TABLE tenders AS SELECT * FROM merged_tenders")
-        con.execute("CREATE OR REPLACE TABLE items AS SELECT * FROM merged_items")
+        store.ensure_schema(con)  # first run after an upgrade migrates the old tables in place
+        n_merged = store.upsert_rows(con, *rows)
+        store.refresh_price_deviation(con)
+        n_tenders = con.execute("SELECT COUNT(*) FROM tenders").fetchone()[0]
     finally:
         con.close()
 
-    logger.info(
-        "Merged %d touched tenders — table now has %d tenders / %d items",
-        len(new_tenders), len(merged_tenders), len(merged_items),
-    )
-    return len(new_tenders)
+    logger.info("Merged %d touched tenders — table now has %d tenders", n_merged, n_tenders)
+    return n_merged
 
 
 def reembed_touched(db_path: Path, chroma_path: Path, tender_ids: list[str]) -> None:
