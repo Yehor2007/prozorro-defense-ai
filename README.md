@@ -129,7 +129,8 @@ Nightly incremental data syncs and startup staleness recovery run automatically 
 prozorro/              the engine (no Telegram dependency)
   config.py            every path, env read and tunable constant
   llm/                 provider-agnostic chat client (Ollama / OpenAI)
-  routing/             router: follow-up -> investigation -> SQL -> vector
+  routing/             router (keyword fast path + LLM intent check) and per-chat memory
+  db.py                DuckDB access that waits out the nightly merge
   sql/                 prompts, generation, validation gate, execution, narration
   vector/              embedder, retrieval, grounding guards, vector answer
   investigations/      the three hardcoded corruption-pattern templates
@@ -138,6 +139,7 @@ prozorro/              the engine (no Telegram dependency)
 bot/                   Telegram interface (python -m bot)
 cli.py                 same engine from a terminal
 tests/                 unit tests (no network, no LLM, no model download)
+tests/eval/            39 golden Ukrainian queries scored against reference SQL (make eval)
 ```
 
 ## Development
@@ -147,9 +149,10 @@ python -m venv venv && source venv/bin/activate
 pip install -r requirements-dev.txt
 ruff check .     # lint
 pytest           # unit tests (no network, no LLM calls, no model downloads)
+make eval        # golden-query evaluation: real LLM + the live database, run by hand
 ```
 
-CI runs the same two commands on every push and pull request.
+CI runs `ruff` and `pytest` on every push and pull request. `make eval` calls the configured LLM (a few cents on OpenAI) and is the regression guard for answer quality: expected numbers come from reference SQL against the same database, so the checks stay valid as the data grows.
 
 ## Project Documentation
 

@@ -1,12 +1,12 @@
 from pathlib import Path
 
-import duckdb
+from prozorro.db import connect_ro
 
 
 def get_schema_description(db_path: Path) -> str:
     """Pull live column names/types from DuckDB so the prompt never drifts
     out of sync with the actual schema."""
-    con = duckdb.connect(str(db_path), read_only=True)
+    con = connect_ro(db_path)
     try:
         lines = []
         for table in ("tenders", "items"):

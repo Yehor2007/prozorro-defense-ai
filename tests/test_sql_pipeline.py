@@ -56,3 +56,18 @@ def test_narration_strips_fabricated_links(tmp_db, scripted):
     scripted(["SELECT COUNT(*) AS n FROM tenders", "Дивись [тут](https://evil.example)."])
     out = answer_sql_query(tmp_db, "m", "q")
     assert "http" not in out
+
+
+def test_database_busy_is_not_retried_as_a_bad_query(tmp_db, scripted, monkeypatch):
+    """A locked file is not the model's fault: don't burn LLM retries on it, let it propagate."""
+    from prozorro.db import DatabaseBusyError
+    from prozorro.sql import pipeline
+
+    def busy(*a, **k):
+        raise DatabaseBusyError("x")
+
+    monkeypatch.setattr(pipeline, "execute_sql", busy)
+    llm = scripted(["SELECT COUNT(*) AS n FROM tenders"])
+    with pytest.raises(DatabaseBusyError):
+        answer_sql_query(tmp_db, "m", "скільки тендерів")
+    assert len(llm.calls) == 1  # one generation, no retries, no narration

@@ -206,6 +206,54 @@ def load_raw_tenders(raw_dir: Path):
         yield tender, raw_store.source_name(path)
 
 
+def _clean_identifier(value):
+    """Strip surrounding whitespace; an empty identifier is missing, not ''."""
+    if isinstance(value, str):
+        value = value.strip()
+        return value or None
+    return value
+
+
+# Price deviation compares a tender with its genuine peers, not with a whole CPV
+# code: the old definition (vs the median of all tenders sharing the 8-digit CPV)
+# put a single drone next to a multi-drone kit, which produced 718 rows below -90%
+# and 806 above +1000% on the live data — noise, not signal.
+MIN_PEER_GROUP = 5
+MAX_DEVIATION_PCT = 500.0  # display cap: "5x the peer median or more"; use awarded_amount for exact ratios
+
+
+def _scope_band(n_items) -> str:
+    """Coarse tender size, the only scope signal available at tender level."""
+    if pd.isna(n_items):
+        return "?"
+    n = int(n_items)
+    return "1" if n <= 1 else "2-3" if n <= 3 else "4-10" if n <= 10 else "11+"
+
+
+def compute_price_deviation(df: pd.DataFrame) -> pd.Series:
+    """Percent difference between a tender's award and the median award of its
+    peers: same `cpv_main`, same `procurement_method_type`, same scope band
+    (`n_items`), at least MIN_PEER_GROUP awarded peers (itself included).
+    NaN where there is no fair comparison — never a misleading 0%. Capped to
+    [-100, MAX_DEVIATION_PCT]. Recomputed over the FULL table on every merge,
+    since one new tender can move the median for every tender in its group.
+
+    Still a coarse, tender-level proxy: it cannot tell a cheap model from an
+    expensive one inside the same CPV code. The exact-item comparison lives in the
+    overpricing investigation template (unit prices of the same item description)."""
+    awarded = df["awarded_amount"].where(df["awarded_amount"] > 0)
+    keys = [
+        df["cpv_main"],
+        df["procurement_method_type"].fillna("?"),
+        df["n_items"].map(_scope_band).rename("scope_band"),
+    ]
+    grouped = awarded.groupby(keys, dropna=False)
+    median = grouped.transform("median")
+    size = grouped.transform("count")
+    deviation = (awarded - median) / median * 100
+    return deviation.where(size >= MIN_PEER_GROUP).clip(lower=-100.0, upper=MAX_DEVIATION_PCT)
+
+
 def finalize_dataframes(df_tenders: pd.DataFrame, df_items: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """dtype cleanup, dedup, and derived-column computation — split out
     from build_dataframes() so prozorro.etl.update's incremental merge can
@@ -236,16 +284,12 @@ def finalize_dataframes(df_tenders: pd.DataFrame, df_items: pd.DataFrame) -> tup
     if len(df_tenders) < before:
         logger.info("Dropped %d duplicate tender rows", before - len(df_tenders))
 
-    # --- derived analytics column: deviation from CPV-group median award ---
-    # Only computed where we actually have an awarded_amount AND at least
-    # 2 comparable tenders in the same CPV group — otherwise left as NaN
-    # rather than a misleading 0% deviation. Recomputed over the FULL
-    # table every time (not just new rows), since one new tender landing
-    # in a CPV group can shift that group's median for every tender in it.
-    group_median = df_tenders.groupby("cpv_main")["awarded_amount"].transform("median")
-    group_size = df_tenders.groupby("cpv_main")["awarded_amount"].transform("count")
-    deviation = (df_tenders["awarded_amount"] - group_median) / group_median * 100
-    df_tenders["price_deviation_pct"] = deviation.where(group_size >= 2)
+    # Identifier hygiene: the EDRPOU field is free text on the Prozorro side — 247 live
+    # rows had spaces/tabs around the code, splitting ~150 suppliers into two groups.
+    for col in ("supplier_edrpou", "buyer_edrpou"):
+        df_tenders[col] = df_tenders[col].map(_clean_identifier)
+
+    df_tenders["price_deviation_pct"] = compute_price_deviation(df_tenders)
 
     if not df_items.empty:
         for col in ("quantity", "unit_amount", "line_total"):

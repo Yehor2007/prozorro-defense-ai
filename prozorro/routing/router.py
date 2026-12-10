@@ -2,10 +2,13 @@
 template, SQL, or vector search — then dispatch to it."""
 
 import logging
+import re
 from pathlib import Path
 
 from prozorro.investigations.classify import classify_investigation
 from prozorro.investigations.pipeline import run_investigation
+from prozorro.llm import client as llm_client
+from prozorro.routing.memory import Exchange, depends_on_context, rewrite_standalone
 from prozorro.sql.pipeline import answer_sql_query
 from prozorro.vector.embedder import Embedder
 from prozorro.vector.pipeline import answer_vector_query
@@ -49,25 +52,76 @@ QUALITATIVE_OVERRIDE_KEYWORDS = ["характеристики", "вимоги",
 QUALITATIVE_LEADING_WORDS = ("який ", "які ")
 
 
+def keyword_route(query: str) -> str | None:
+    """The keyword fast path. 'vector' / 'sql' when a keyword decides it, None when
+    the query is ambiguous (no keyword, or only the weak leading «який/які»)."""
+    q = query.strip().lower()
+    if any(kw in q for kw in QUALITATIVE_OVERRIDE_KEYWORDS):
+        return "vector"
+    if q.startswith(QUALITATIVE_LEADING_WORDS):
+        return None  # «який замовник провів найбільше тендерів» is a ranking, «які вимоги…» is not
+    if any(kw in q for kw in QUANT_KEYWORDS):
+        return "sql"
+    return None
+
+
 def classify_query(query: str) -> str:
-    """Return 'sql' for quantitative/aggregate questions, 'vector' otherwise."""
+    """Keyword-only routing, with 'vector' as the default for ambiguous queries.
+    This is the fallback when the LLM intent check is unavailable."""
     q = query.strip().lower()
     if q.startswith(QUALITATIVE_LEADING_WORDS):
         return "vector"
-    if any(kw in q for kw in QUALITATIVE_OVERRIDE_KEYWORDS):
-        return "vector"
-    if any(kw in q for kw in QUANT_KEYWORDS):
+    return keyword_route(query) or "vector"
+
+
+INTENT_SYSTEM_PROMPT = (
+    "Ти маршрутизатор запитів до бази українських тендерів (Prozorro). Визнач, "
+    "який шлях відповість краще:\n"
+    "SQL — питання вимагає підрахунку, суми, середнього, максимуму, рейтингу чи "
+    "групування по ВСІЙ базі (скільки, який найбільший, хто лідер, у якому регіоні "
+    "найбільше, динаміка по місяцях).\n"
+    "VECTOR — питання про зміст конкретних тендерів: опис товару, вимоги, "
+    "характеристики, приклади, «знайди тендер про …», чи є щось про …\n"
+    "Відповідай ОДНИМ словом: SQL або VECTOR."
+)
+
+
+def llm_route(query: str, model: str | None) -> str | None:
+    """Cheap LLM intent check for queries no keyword decides. None on any failure
+    or unparseable reply, so the caller falls back to the keyword default."""
+    try:
+        raw = llm_client.chat(
+            [{"role": "system", "content": INTENT_SYSTEM_PROMPT}, {"role": "user", "content": query}], model
+        )
+    except Exception:
+        logger.warning("LLM intent check failed — falling back to keyword routing", exc_info=True)
+        return None
+    verdict = (raw or "").strip().upper()
+    if verdict.startswith("SQL"):
         return "sql"
-    return "vector"
+    if verdict.startswith("VECTOR"):
+        return "vector"
+    logger.info("Unparseable intent reply %r — falling back to keyword routing", verdict[:40])
+    return None
 
 
-# The bot is stateless — no conversation history is kept between messages
-# (see answer_query). A query that only makes sense as a reply to a prior
-# answer (a bare pronoun/reference, "why?", "the same one?") would
-# otherwise get routed into classify_query and generate a SQL/vector
-# query with no idea what "this" or "the same" refers to — a guaranteed
-# broken or nonsensical result. These markers catch phrasing that's
-# reference-shaped rather than a self-contained question. Deliberately
+def route_query(query: str, model: str | None) -> str:
+    route = keyword_route(query)
+    if route is not None:
+        return route
+    route = llm_route(query, model)
+    if route is not None:
+        logger.info("LLM intent check chose '%s'", route)
+        return route
+    return classify_query(query)
+
+
+# A query that only makes sense as a reply to a prior answer (a bare
+# pronoun/reference, "why?", "the same one?") can't be answered on its own:
+# with conversation history it is rewritten into a standalone question
+# (prozorro.routing.memory); without any, routing it would generate a SQL/vector
+# query with no idea what "this" or "the same" refers to. These markers catch
+# phrasing that's reference-shaped rather than a self-contained question. Deliberately
 # narrow (e.g. "чому це"/"чому так", not bare "чому") so a genuine new
 # analytical question like "Чому середня ціна генераторів вища?" — which
 # names its own subject — doesn't get misclassified as a follow-up.
@@ -81,22 +135,29 @@ FOLLOWUP_MARKERS = [
 ]
 
 FOLLOWUP_FALLBACK_TEXT = (
-    "⚠️ Я поки що не зберігаю історію діалогу. Будь ласка, сформулюйте "
-    "ваше питання як новий, повний запит (наприклад: «Яка середня ціна "
-    "саме на квадрокоптери Mavic 3?»)."
+    "⚠️ Не бачу попереднього питання, до якого це стосується. Будь ласка, "
+    "сформулюйте запит повністю (наприклад: «Яка середня ціна саме на "
+    "квадрокоптери Mavic 3?»)."
 )
 
 
 def is_conversational_followup(query: str) -> bool:
+    # Markers must start at a word boundary: "а всі" is a follow-up, but it is also
+    # the tail of "сума всіх контрактів" ("сум·а всі·х") — a real eval failure.
     q = query.strip().lower()
-    return any(marker in q for marker in FOLLOWUP_MARKERS)
+    return any(re.search(r"(?<!\w)" + re.escape(marker), q) for marker in FOLLOWUP_MARKERS)
 
 
 def answer_query(
-    collection, embedder: Embedder, db_path: Path, llm_model: str, query: str, top_k: int
+    collection, embedder: Embedder, db_path: Path, llm_model: str, query: str, top_k: int,
+    history: list[Exchange] | None = None,
 ) -> str:
-    if is_conversational_followup(query):
-        logger.info("Detected a conversational follow-up — bot is stateless, returning fallback instead of guessing")
+    """Answer one message. `history` is the chat's recent exchanges (oldest first):
+    a message that depends on them is first rewritten into a standalone question."""
+    if history and depends_on_context(query):
+        query = rewrite_standalone(history, query, llm_model)
+    elif is_conversational_followup(query):
+        logger.info("Follow-up with no conversation to resolve it against — asking for a full question")
         return FOLLOWUP_FALLBACK_TEXT
 
     # Checked before the generic router: these are specific, high-value
@@ -108,7 +169,7 @@ def answer_query(
         logger.info("Routed query to investigation template '%s'", investigation_kind)
         return run_investigation(investigation_kind, db_path, llm_model, query)
 
-    route = classify_query(query)
+    route = route_query(query, llm_model)
     logger.info("Routed query to '%s' path", route)
     if route == "sql":
         return answer_sql_query(db_path, llm_model, query)

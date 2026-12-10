@@ -10,6 +10,7 @@ from aiogram.types import Message
 
 from bot.formatting import markdown_to_plain, split_message
 from bot.texts import PLACEHOLDER_TEXT
+from prozorro.db import BUSY_MESSAGE, DatabaseBusyError
 
 logger = logging.getLogger(__name__)
 
@@ -49,19 +50,25 @@ async def answer_with_placeholder(
     *args,
     error_text: str,
     log_message: str,
-) -> None:
+) -> str | None:
     """Send a placeholder immediately — LLM generation can take tens of
     seconds, and a bare "typing..." indicator alone reads as stalled — run
     the synchronous `work(*args)` off the event loop (so the bot keeps
     responding to other chats while it works), then edit the placeholder in
     place with the answer rather than leaving it and sending a second message.
+    Returns the answer text (for conversation memory), or None if it failed.
     """
     placeholder = await message.answer(PLACEHOLDER_TEXT)
     await message.bot.send_chat_action(message.chat.id, "typing")
     try:
         answer = await asyncio.to_thread(work, *args)
+    except DatabaseBusyError:
+        logger.warning("Database busy (nightly merge in progress) — told the user to retry")
+        await placeholder.edit_text(BUSY_MESSAGE)
+        return None
     except Exception:
         logger.exception(log_message)
         await placeholder.edit_text(error_text)
-        return
+        return None
     await deliver(placeholder, message, answer)
+    return answer

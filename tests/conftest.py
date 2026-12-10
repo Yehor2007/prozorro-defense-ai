@@ -46,3 +46,34 @@ class ScriptedLLM:
         if not self.replies:
             raise AssertionError("LLM called more times than the test scripted")
         return self.replies.pop(0)
+
+
+TENDERS_COLUMNS = """
+    tender_id VARCHAR, tender_number VARCHAR, title VARCHAR, status VARCHAR,
+    procurement_method VARCHAR, procurement_method_type VARCHAR,
+    main_procurement_category VARCHAR, date_created TIMESTAMP, date_modified TIMESTAMP,
+    notice_publication_date TIMESTAMP, cpv_main VARCHAR, cpv_description VARCHAR,
+    n_items INTEGER, budget_amount DOUBLE, budget_currency VARCHAR, vat_included BOOLEAN,
+    awarded_amount DOUBLE, awarded_currency VARCHAR, n_bids INTEGER, n_awards INTEGER,
+    n_contracts INTEGER, supplier_name VARCHAR, supplier_edrpou VARCHAR, buyer_name VARCHAR,
+    buyer_edrpou VARCHAR, buyer_kind VARCHAR, buyer_region VARCHAR, buyer_country VARCHAR,
+    source_file VARCHAR, price_deviation_pct DOUBLE
+"""
+ITEMS_COLUMNS = """
+    tender_id VARCHAR, item_id VARCHAR, description VARCHAR, cpv VARCHAR, cpv_description VARCHAR,
+    quantity DOUBLE, unit_name VARCHAR, unit_code VARCHAR, unit_amount DOUBLE, unit_currency VARCHAR,
+    line_total DOUBLE, delivery_region VARCHAR, delivery_end_date TIMESTAMP, source_file VARCHAR
+"""
+
+
+@pytest.fixture
+def empty_real_schema_db(tmp_path):
+    """Empty DuckDB with the production table/column names and types. Lets tests
+    prove that SQL (reference queries, templates) is valid against the real schema
+    without needing real data."""
+    path = tmp_path / "real_schema.duckdb"
+    con = duckdb.connect(str(path))
+    con.execute(f"CREATE TABLE tenders ({TENDERS_COLUMNS})")
+    con.execute(f"CREATE TABLE items ({ITEMS_COLUMNS})")
+    con.close()
+    return path

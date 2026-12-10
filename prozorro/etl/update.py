@@ -45,7 +45,6 @@ from datetime import datetime
 from pathlib import Path
 
 import chromadb
-import duckdb
 import pandas as pd
 
 from prozorro.config import (
@@ -56,6 +55,7 @@ from prozorro.config import (
     MAX_TENDERS_PER_RUN,
     RAW_DIR,
 )
+from prozorro.db import connect_ro, connect_rw
 from prozorro.etl import extract, load, raw_store, transform
 from prozorro.logging_setup import setup_logging
 from prozorro.vector.embedder import Embedder
@@ -68,7 +68,7 @@ def get_resume_cursor(db_path: Path) -> str | None:
     there's nothing to resume from (DB missing / no tenders yet)."""
     if not db_path.exists():
         return None
-    con = duckdb.connect(str(db_path), read_only=True)
+    con = connect_ro(db_path)
     try:
         row = con.execute("SELECT MAX(date_modified) FROM tenders").fetchone()
     finally:
@@ -121,7 +121,7 @@ def merge_into_duckdb(db_path: Path, tender_ids: list[str]) -> int:
     new_tenders = pd.DataFrame(tender_rows)
     new_items = pd.DataFrame(item_rows)
 
-    con = duckdb.connect(str(db_path))
+    con = connect_rw(db_path)
     try:
         existing_tenders = con.execute("SELECT * FROM tenders").fetchdf()
         existing_items = con.execute("SELECT * FROM items").fetchdf()

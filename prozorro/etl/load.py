@@ -25,10 +25,10 @@ from pathlib import Path
 from typing import Any
 
 import chromadb
-import duckdb
 import pandas as pd
 
 from prozorro.config import CHROMA_PATH, COLLECTION_NAME, DB_PATH, EMBEDDING_MODEL
+from prozorro.db import connect_ro
 from prozorro.logging_setup import setup_logging
 from prozorro.vector.embedder import Embedder
 
@@ -106,7 +106,7 @@ def sanitize_metadata(row: dict) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 
 def load_tenders(db_path: Path) -> pd.DataFrame:
-    con = duckdb.connect(str(db_path), read_only=True)
+    con = connect_ro(db_path)
     df = con.execute("SELECT * FROM tenders").fetchdf()
     con.close()
     logger.info("Loaded %d tenders from %s", len(df), db_path)
@@ -118,7 +118,7 @@ def load_tenders_by_ids(db_path: Path, tender_ids: list[str]) -> pd.DataFrame:
     tender_ids need re-embedding, not the whole table."""
     if not tender_ids:
         return pd.DataFrame()
-    con = duckdb.connect(str(db_path), read_only=True)
+    con = connect_ro(db_path)
     placeholders = ",".join("?" * len(tender_ids))
     df = con.execute(f"SELECT * FROM tenders WHERE tender_id IN ({placeholders})", tender_ids).fetchdf()
     con.close()

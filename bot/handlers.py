@@ -2,14 +2,16 @@
 `embedder`, `db_path` and `llm_model` by parameter name from the dispatcher's
 workflow data."""
 
+import asyncio
 import logging
 from pathlib import Path
 
-import duckdb
 from aiogram.filters import CommandObject
 from aiogram.types import CallbackQuery, Message
 
 from bot import state
+from bot.dbqueries import fetch_stats, fetch_tender
+from bot.formatting import format_stats, format_tender_analysis
 from bot.keyboards import BTN_SQL, MAIN_KEYBOARD, SCHEMES_KEYBOARD
 from bot.messaging import answer_with_placeholder
 from bot.texts import (
@@ -18,7 +20,8 @@ from bot.texts import (
     SPLITTING_SCAN_QUERY,
     WELCOME_TEXT,
 )
-from prozorro.config import PRICE_ANOMALY_RATIO, TOP_K
+from prozorro.config import TOP_K
+from prozorro.db import BUSY_MESSAGE, DatabaseBusyError
 from prozorro.investigations.pipeline import run_investigation
 from prozorro.routing.router import answer_query
 from prozorro.sql.pipeline import answer_sql_query
@@ -33,27 +36,12 @@ async def cmd_start(message: Message) -> None:
 
 
 async def cmd_stats(message: Message, db_path: Path) -> None:
-    con = duckdb.connect(str(db_path), read_only=True)
     try:
-        n_tenders, min_date, max_date = con.execute(
-            "SELECT COUNT(*), MIN(date_created), MAX(date_created) FROM tenders"
-        ).fetchone()
-        n_items = con.execute("SELECT COUNT(*) FROM items").fetchone()[0]
-        n_awarded = con.execute(
-            "SELECT COUNT(*) FROM tenders WHERE awarded_amount IS NOT NULL"
-        ).fetchone()[0]
-    finally:
-        con.close()
-
-    date_range = (
-        f"{min_date:%Y-%m-%d} — {max_date:%Y-%m-%d}" if min_date and max_date else "н/д"
-    )
-    await message.answer(
-        "📊 Статистика бази:\n"
-        f"— В базі: {n_tenders} тендерів, {n_items} позицій закупівель\n"
-        f"— З відомою сумою контракту: {n_awarded}\n"
-        f"— Період: {date_range}"
-    )
+        stats = await asyncio.to_thread(fetch_stats, db_path)
+    except DatabaseBusyError:
+        await message.answer(BUSY_MESSAGE)
+        return
+    await message.answer(format_stats(stats))
 
 
 async def cmd_analyze(message: Message, command: CommandObject, db_path: Path) -> None:
@@ -64,66 +52,17 @@ async def cmd_analyze(message: Message, command: CommandObject, db_path: Path) -
         )
         return
 
-    con = duckdb.connect(str(db_path), read_only=True)
     try:
-        row = con.execute(
-            "SELECT tender_number, title, status, buyer_name, buyer_region, "
-            "supplier_name, cpv_main, cpv_description, budget_amount, "
-            "budget_currency, awarded_amount, awarded_currency "
-            "FROM tenders WHERE tender_number = ?",
-            [tender_id],
-        ).fetchone()
+        found = await asyncio.to_thread(fetch_tender, db_path, tender_id)
+    except DatabaseBusyError:
+        await message.answer(BUSY_MESSAGE)
+        return
+    if found is None:
+        await message.answer(f"Тендер {tender_id!r} не знайдено в базі.")
+        return
 
-        if row is None:
-            await message.answer(f"Тендер {tender_id!r} не знайдено в базі.")
-            return
-
-        (tender_number, title, status, buyer_name, buyer_region, supplier_name,
-         cpv_main, cpv_description, budget_amount, budget_currency,
-         awarded_amount, awarded_currency) = row
-
-        avg_row = con.execute(
-            "SELECT AVG(awarded_amount) FROM tenders "
-            "WHERE cpv_main = ? AND awarded_amount IS NOT NULL AND tender_number != ?",
-            [cpv_main, tender_number],
-        ).fetchone()
-        category_avg = avg_row[0] if avg_row else None
-    finally:
-        con.close()
-
-    lines = [
-        f"🔍 {tender_number}",
-        f"Назва: {title or 'н/д'}",
-        f"Статус: {status or 'н/д'}",
-        f"Замовник: {buyer_name or 'н/д'} ({buyer_region or 'н/д'})",
-        f"Категорія (CPV {cpv_main or 'н/д'}): {cpv_description or 'н/д'}",
-    ]
-
-    if supplier_name and ("оборонний постачальник" in supplier_name.lower() or "приховано" in supplier_name.lower()):
-        lines.append(
-            "Постачальник: дані замасковані Prozorro з міркувань нацбезпеки "
-            "(це не назва конкретної компанії)"
-        )
-    else:
-        lines.append(f"Постачальник: {supplier_name or 'н/д'}")
-
-    if budget_amount is not None:
-        lines.append(f"Орієнтовний бюджет: {budget_amount:,.2f} {budget_currency or ''}".replace(",", " "))
-    if awarded_amount is not None:
-        lines.append(f"Сума контракту: {awarded_amount:,.2f} {awarded_currency or ''}".replace(",", " "))
-
-        if category_avg and category_avg > 0:
-            ratio = awarded_amount / category_avg
-            lines.append(f"Середня сума в категорії: {category_avg:,.2f}".replace(",", " "))
-            if ratio >= PRICE_ANOMALY_RATIO:
-                lines.append(
-                    f"⚠️ Можлива аномалія / Ризик переплати: сума в {ratio:.1f} "
-                    "раза вища за середню в цій категорії."
-                )
-    else:
-        lines.append("Сума контракту: невідома (тендер ще не завершено або не розкрито)")
-
-    await message.answer("\n".join(lines))
+    tender, category_avg = found
+    await message.answer(format_tender_analysis(tender, category_avg))
 
 
 async def handle_mode_button(message: Message) -> None:
@@ -193,9 +132,10 @@ async def handle_query(message: Message, collection, embedder: Embedder, db_path
         kind = forced_mode.split(":", 1)[1]
         work, args = run_investigation, (kind, db_path, llm_model, query)
     else:
-        work, args = answer_query, (collection, embedder, db_path, llm_model, query, TOP_K)
+        history = state.memory.history(message.chat.id)
+        work, args = answer_query, (collection, embedder, db_path, llm_model, query, TOP_K, history)
 
-    await answer_with_placeholder(
+    answer = await answer_with_placeholder(
         message, work, *args,
         error_text=(
             "Сталася помилка під час обробки запиту. Спробуйте ще раз або "
@@ -203,3 +143,5 @@ async def handle_query(message: Message, collection, embedder: Embedder, db_path
         ),
         log_message=f"Failed to answer query: {query!r}",
     )
+    if answer is not None:
+        state.memory.record(message.chat.id, query, answer)

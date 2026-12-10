@@ -14,6 +14,7 @@ def _tenders(rows):
         "tender_id": "t", "cpv_main": "33100000-1", "awarded_amount": 100.0,
         "budget_amount": 100.0, "date_created": "2026-08-01", "date_modified": "2026-08-01",
         "notice_publication_date": None, "n_items": 1, "n_bids": 1, "n_awards": 1, "n_contracts": 1,
+        "procurement_method_type": "belowThreshold", "supplier_edrpou": "11111111", "buyer_edrpou": "22222222",
     }
     return pd.DataFrame([{**base, **r} for r in rows])
 
@@ -28,17 +29,59 @@ def test_finalize_keeps_latest_version_of_duplicate_tender():
     assert out.iloc[0]["awarded_amount"] == 150.0
 
 
-def test_price_deviation_needs_a_comparable_group():
+def _group(amounts, **common):
+    return [{"tender_id": f"t{i}", "awarded_amount": a, **common} for i, a in enumerate(amounts)]
+
+
+def _deviation(rows):
+    out, _ = finalize_dataframes(_tenders(rows), pd.DataFrame())
+    return out.set_index("tender_id")["price_deviation_pct"]
+
+
+def test_price_deviation_is_relative_to_the_peer_median():
+    dev = _deviation(_group([100, 100, 100, 100, 300], cpv_main="AAA"))
+    assert dev["t0"] == 0.0
+    assert dev["t4"] == 200.0  # 300 vs median 100
+
+
+def test_price_deviation_needs_at_least_five_peers():
+    assert _deviation(_group([100, 100, 100, 300], cpv_main="AAA")).isna().all()
+
+
+def test_price_deviation_peers_must_share_procurement_type():
+    rows = _group([100, 100, 100], cpv_main="AAA", procurement_method_type="belowThreshold")
+    rows += [{**r, "tender_id": f"u{i}", "procurement_method_type": "negotiation"}
+             for i, r in enumerate(_group([100, 100, 5000], cpv_main="AAA"))]
+    # 3 + 3 peers split over two types -> neither group reaches 5
+    assert _deviation(rows).isna().all()
+
+
+def test_price_deviation_peers_must_share_scope_band():
+    rows = _group([100] * 5, cpv_main="AAA", n_items=1)
+    rows += [{**r, "tender_id": f"k{i}"} for i, r in enumerate(_group([900], cpv_main="AAA", n_items=40))]
+    dev = _deviation(rows)
+    assert dev["t0"] == 0.0
+    assert pd.isna(dev["k0"])  # a 40-item kit is not compared with single items
+
+
+def test_price_deviation_is_capped_and_ignores_missing_awards():
+    rows = _group([100, 100, 100, 100, 100, 100000], cpv_main="AAA")
+    rows += [{"tender_id": "none", "awarded_amount": None, "cpv_main": "AAA"}]
+    dev = _deviation(rows)
+    assert dev["t5"] == 500.0  # capped, not +99,900%
+    assert pd.isna(dev["none"])
+
+
+def test_finalize_strips_edrpou_whitespace_so_one_company_is_one_group():
     df = _tenders([
-        {"tender_id": "a", "cpv_main": "AAA", "awarded_amount": 100.0},
-        {"tender_id": "b", "cpv_main": "BBB", "awarded_amount": 100.0},
-        {"tender_id": "c", "cpv_main": "BBB", "awarded_amount": 300.0},
+        {"tender_id": "a", "supplier_edrpou": " 12345678"},
+        {"tender_id": "b", "supplier_edrpou": "12345678\t"},
+        {"tender_id": "c", "supplier_edrpou": "   "},
     ])
     out, _ = finalize_dataframes(df, pd.DataFrame())
     out = out.set_index("tender_id")
-    assert pd.isna(out.loc["a", "price_deviation_pct"])
-    assert out.loc["b", "price_deviation_pct"] == -50.0
-    assert out.loc["c", "price_deviation_pct"] == 50.0
+    assert out.loc["a", "supplier_edrpou"] == out.loc["b", "supplier_edrpou"] == "12345678"
+    assert pd.isna(out.loc["c", "supplier_edrpou"])
 
 
 def test_finalize_empty_frames_pass_through():

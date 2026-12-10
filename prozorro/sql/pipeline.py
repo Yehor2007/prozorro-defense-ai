@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 
 from prozorro.config import MAX_SQL_ATTEMPTS
+from prozorro.db import DatabaseBusyError
 from prozorro.sql.execute import execute_sql
 from prozorro.sql.generate import generate_sql
 from prozorro.sql.narrate import narrate_sql_result
@@ -47,6 +48,8 @@ def answer_sql_query(db_path: Path, llm_model: str, query: str) -> str:
 
         try:
             df = execute_sql(db_path, validated_stmt)
+        except DatabaseBusyError:
+            raise  # not the model's fault: don't burn LLM retries on a locked file
         except Exception as e:
             logger.debug(
                 "Attempt %d/%d execution failed (%s: %s):\n%s",

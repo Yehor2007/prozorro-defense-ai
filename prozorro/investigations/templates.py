@@ -3,13 +3,18 @@
 import logging
 from pathlib import Path
 
-import duckdb
 import pandas as pd
 
+from prozorro.db import connect_ro
 from prozorro.investigations.params import extract_param
 
 logger = logging.getLogger(__name__)
 
+# A supplier is identified by its EDRPOU code, not by the name string: the same
+# company is spelled several ways in Prozorro, so grouping by name splits it into
+# several rows and undercounts its wins (measured on the live data: the top supplier
+# had 2,960 wins by name vs 3,188 by code). The name shown is any_value() of its spellings.
+#
 # Masking convention ("Оборонний постачальник" / "Приховано") baked directly
 # into every template below, so (unlike free-form generated SQL) this
 # exclusion can never be skipped by an LLM that didn't fully comply with a
@@ -22,7 +27,7 @@ _MASKED_SUPPLIER_EXCLUSION = (
 
 def _run_query(db_path: Path, sql: str, params: list) -> pd.DataFrame:
     logger.debug("investigation SQL params=%s\n%s", params, sql.strip())
-    con = duckdb.connect(str(db_path), read_only=True)
+    con = connect_ro(db_path)
     try:
         return con.execute(sql, params).fetchdf()
     finally:
@@ -39,16 +44,17 @@ def _run_query(db_path: Path, sql: str, params: list) -> pd.DataFrame:
 # the limit.
 
 _SPLITTING_SQL_TEMPLATE = f"""
-SELECT buyer_name, supplier_name, COUNT(*) AS n_contracts,
+SELECT buyer_name, any_value(supplier_name) AS supplier_name, supplier_edrpou,
+       COUNT(*) AS n_contracts,
        SUM(awarded_amount) AS total_amount,
        MIN(awarded_amount) AS min_amount, MAX(awarded_amount) AS max_amount,
        string_agg(tender_number, ', ') AS tender_numbers
 FROM tenders
 WHERE awarded_amount BETWEEN 90000 AND 99999
-  AND buyer_name IS NOT NULL AND supplier_name IS NOT NULL
+  AND buyer_name IS NOT NULL AND supplier_edrpou IS NOT NULL
   AND {_MASKED_SUPPLIER_EXCLUSION}
   {{buyer_filter}}
-GROUP BY buyer_name, supplier_name
+GROUP BY buyer_name, supplier_edrpou
 HAVING COUNT(*) >= 3
 ORDER BY n_contracts DESC, total_amount DESC
 LIMIT 20
@@ -76,13 +82,14 @@ def run_splitting(db_path: Path, llm_model: str, query: str) -> pd.DataFrame:
 # --------------------------------------------------------------------------
 
 _MONOPOLY_SQL = f"""
-SELECT supplier_name, COUNT(*) AS n_wins, SUM(awarded_amount) AS total_amount,
+SELECT any_value(supplier_name) AS supplier_name, supplier_edrpou,
+       COUNT(*) AS n_wins, SUM(awarded_amount) AS total_amount,
        string_agg(tender_number, ', ') AS tender_numbers
 FROM tenders
 WHERE buyer_name ILIKE ?
-  AND supplier_name IS NOT NULL
+  AND supplier_edrpou IS NOT NULL
   AND {_MASKED_SUPPLIER_EXCLUSION}
-GROUP BY supplier_name
+GROUP BY supplier_edrpou
 ORDER BY n_wins DESC, total_amount DESC
 LIMIT 20
 """
