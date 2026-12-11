@@ -40,7 +40,7 @@ An anti-corruption investigative assistant for Ukrainian defense procurement dat
 - **Deterministic evidence linking** — the LLM never generates links itself. Every tender ID cited in a response is cross-checked in code against what was actually retrieved before being turned into a clickable source link, eliminating hallucinated references by construction.
 - **Incremental ETL pipeline** — a resumable, idempotent pipeline (extract → store → load) that syncs only new or modified records. DuckDB tables (`tenders`, `items`, `bids`, `lots`) have primary keys and are updated by transactional upsert — a tender and all its child rows are replaced together — and a full rebuild from the raw archive runs in bounded memory.
 - **Provider-agnostic LLM abstraction** — a single internal interface (`prozorro/llm/client.py`) switches between a locally-hosted open-weight model (Ollama) and a hosted API (OpenAI) via one environment variable, with zero changes to calling code.
-- **Self-healing job scheduler** — nightly data refreshes run via `APScheduler`, with a startup staleness check that automatically triggers a catch-up sync if a scheduled run was silently missed (e.g., after a host restart) — a real production failure mode identified and fixed through live testing.
+- **Self-healing job scheduler** — data refreshes run twice a day (03:00 and 15:00, up to 5,000 tenders each, sized from measured weekday volume) via `APScheduler`; runs never overlap, and a startup staleness check that automatically triggers a catch-up sync if a scheduled run was silently missed (e.g., after a host restart) — a real production failure mode identified and fixed through live testing.
 - **Safe to run in public** — per-chat rate limits, a persistent daily cap on estimated OpenAI spend, an admin-only `/health` (data age, row counts, memory, last sync, today's AI cost), and container memory and log limits.
 - **Containerized, production-deployed** — packaged with `Docker` and `docker-compose` (CPU-only PyTorch image, pinned dependencies), running unattended on a cloud VPS, with CI (lint + tests) on every push.
 
@@ -128,7 +128,7 @@ docker compose up -d --build
 docker compose logs -f bot
 ```
 
-Nightly incremental data syncs and startup staleness recovery run automatically once the container is live — no manual intervention required post-deployment. See `DEPLOY.md` for GPU/remote-Ollama variants and additional operational detail, and `CONTEXT.md` for the full engineering log of every issue found and fixed through live testing on the deployed system.
+Twice-daily incremental data syncs and startup staleness recovery run automatically once the container is live — no manual intervention required post-deployment. See `DEPLOY.md` for GPU/remote-Ollama variants and additional operational detail, and `CONTEXT.md` for the full engineering log of every issue found and fixed through live testing on the deployed system.
 
 ## Operating a public bot
 
@@ -141,13 +141,13 @@ prozorro/              the engine (no Telegram dependency)
   config.py            every path, env read and tunable constant
   llm/                 provider-agnostic chat client (Ollama / OpenAI) and the daily spend ledger
   routing/             router (keyword fast path + LLM intent check) and per-chat memory
-  db.py                DuckDB access that waits out the nightly merge
+  db.py                DuckDB access that waits out a sync's merge
   sql/                 prompts, generation, validation gate, execution, narration
   vector/              embedder, retrieval, grounding guards, vector answer
   investigations/      the three hardcoded corruption-pattern templates
   charts/              nine Telegram charts (matplotlib PNGs) + bar chart for ranking-shaped SQL answers
   formatting/          link / markdown helpers (one copy, shared)
-  etl/                 extract -> transform (flatten/clean) -> store (schema, upsert, chunked rebuild) -> load (embeddings), nightly update, raw store
+  etl/                 extract -> transform (flatten/clean) -> store (schema, upsert, chunked rebuild) -> load (embeddings), incremental update, raw store
 bot/                   Telegram interface (python -m bot): handlers, keyboards, rate limits, /health, scheduler
 cli.py                 same engine from a terminal
 tests/                 unit tests (no network, no LLM, no model download)
