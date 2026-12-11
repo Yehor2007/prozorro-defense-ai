@@ -74,6 +74,10 @@ async def main() -> None:
     if not db_path.exists():
         raise RuntimeError(f"DuckDB file {db_path} does not exist — run `python -m prozorro.etl.transform` first")
 
+    logger.info("Effective configuration: %s", config.describe())
+    if config.LLM_PROVIDER == "openai" and not config.ADMIN_IDS:
+        logger.warning("ADMIN_IDS is empty — /health is disabled and nobody is exempt from rate limits")
+
     migrate_database(db_path)
 
     logger.info("Loading embedding model and Chroma collection (once, at startup)...")
@@ -90,6 +94,8 @@ async def main() -> None:
     dp.message.register(handlers.cmd_analyze, Command("analyze"))
     dp.message.register(handlers.cmd_schemes, Command("schemes"))
     dp.message.register(handlers.cmd_charts, Command("charts"))
+    dp.message.register(handlers.cmd_id, Command("id"))
+    dp.message.register(handlers.cmd_health, Command("health"))
     # Button handlers must be registered before the generic text handler —
     # aiogram dispatches to the first handler whose filters match, and
     # these exact-text filters would otherwise never be reached.

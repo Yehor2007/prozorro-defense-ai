@@ -1,4 +1,7 @@
-"""Per-chat conversational state (in-memory; lost on restart by design)."""
+"""Per-chat conversational state (in-memory; lost on restart by design), plus
+process-level facts the /health command reports."""
+
+import time
 
 from prozorro.charts.data import ChartFilters
 from prozorro.routing.memory import ConversationMemory
@@ -14,3 +17,8 @@ memory = ConversationMemory()
 
 # Per-chat /charts settings (period, defense-only). Defaults to all time, all buyers.
 chart_filters: dict[int, ChartFilters] = {}
+
+# When this process started, and what the last data sync did ({"at", "status",
+# "n_tenders"}); both only for /health.
+started_at: float = time.time()
+last_sync: dict | None = None

@@ -9,8 +9,10 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import BufferedInputFile, Message
 
 from bot.formatting import markdown_to_plain, split_message
+from bot.limits import MSG_BUDGET, admission
 from bot.texts import PLACEHOLDER_TEXT
 from prozorro.db import BUSY_MESSAGE, DatabaseBusyError
+from prozorro.llm.usage import BudgetExceededError
 
 logger = logging.getLogger(__name__)
 
@@ -58,20 +60,33 @@ async def answer_with_placeholder(
     place with the answer rather than leaving it and sending a second message.
     Returns the answer text (for conversation memory), or None if it failed.
     """
-    placeholder = await message.answer(PLACEHOLDER_TEXT)
-    await message.bot.send_chat_action(message.chat.id, "typing")
+    chat_id = message.chat.id
+    denial = admission.try_admit(chat_id)
+    if denial:
+        logger.info("Request from chat %s refused by limits", chat_id)
+        await message.answer(denial)
+        return None
     try:
-        answer = await asyncio.to_thread(work, *args)
-    except DatabaseBusyError:
-        logger.warning("Database busy (nightly merge in progress) — told the user to retry")
-        await placeholder.edit_text(BUSY_MESSAGE)
-        return None
-    except Exception:
-        logger.exception(log_message)
-        await placeholder.edit_text(error_text)
-        return None
-    await deliver(placeholder, message, answer)
-    return answer
+        placeholder = await message.answer(PLACEHOLDER_TEXT)
+        await message.bot.send_chat_action(chat_id, "typing")
+        try:
+            answer = await asyncio.to_thread(work, *args)
+        except DatabaseBusyError:
+            logger.warning("Database busy (nightly merge in progress) — told the user to retry")
+            await placeholder.edit_text(BUSY_MESSAGE)
+            return None
+        except BudgetExceededError:
+            logger.warning("Daily LLM budget reached mid-request — refused")
+            await placeholder.edit_text(MSG_BUDGET)
+            return None
+        except Exception:
+            logger.exception(log_message)
+            await placeholder.edit_text(error_text)
+            return None
+        await deliver(placeholder, message, answer)
+        return answer
+    finally:
+        admission.release(chat_id)
 
 
 async def send_chart(message: Message, png: bytes, caption: str | None = None) -> None:

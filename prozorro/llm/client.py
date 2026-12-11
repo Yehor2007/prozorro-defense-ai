@@ -25,6 +25,7 @@ never `ollama`/`openai` directly.
 import os
 
 from prozorro.config import LLM_PROVIDER, OPENAI_MODEL
+from prozorro.llm import usage
 
 _openai_client = None
 
@@ -35,8 +36,10 @@ def chat(messages: list[dict], model: str | None = None) -> str:
     OPENAI_MODEL from the environment — the point of choosing it is a
     specific hosted model, not swapping tags at runtime."""
     if LLM_PROVIDER == "openai":
+        usage.check_budget()  # hard stop: raises BudgetExceededError once the day's cap is spent
         return _chat_openai(messages)
     if LLM_PROVIDER == "ollama":
+        usage.ledger.record(model or "ollama")  # free, but still worth counting
         return _chat_ollama(messages, model)
     raise ValueError(f"Unknown LLM_PROVIDER={LLM_PROVIDER!r} — must be 'ollama' or 'openai'")
 
@@ -58,6 +61,12 @@ def _chat_openai(messages: list[dict]) -> str:
             raise RuntimeError("LLM_PROVIDER=openai but OPENAI_API_KEY is not set — add it to .env")
         _openai_client = OpenAI(api_key=api_key)
     response = _openai_client.chat.completions.create(model=OPENAI_MODEL, messages=messages)
+    used = getattr(response, "usage", None)
+    usage.ledger.record(
+        OPENAI_MODEL,
+        getattr(used, "prompt_tokens", 0) or 0,
+        getattr(used, "completion_tokens", 0) or 0,
+    )
     return response.choices[0].message.content
 
 

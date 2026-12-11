@@ -8,6 +8,7 @@ from pathlib import Path
 from prozorro.investigations.classify import classify_investigation
 from prozorro.investigations.pipeline import run_investigation
 from prozorro.llm import client as llm_client
+from prozorro.llm.usage import BudgetExceededError
 from prozorro.routing.memory import Exchange, depends_on_context, rewrite_standalone
 from prozorro.sql.pipeline import answer_sql_query
 from prozorro.vector.embedder import Embedder
@@ -93,6 +94,8 @@ def llm_route(query: str, model: str | None) -> str | None:
         raw = llm_client.chat(
             [{"role": "system", "content": INTENT_SYSTEM_PROMPT}, {"role": "user", "content": query}], model
         )
+    except BudgetExceededError:
+        raise
     except Exception:
         logger.warning("LLM intent check failed — falling back to keyword routing", exc_info=True)
         return None

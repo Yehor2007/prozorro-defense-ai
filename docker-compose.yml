@@ -21,6 +21,19 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    # The 4GB host also runs another container. Without a limit, a memory spike here
+    # (the nightly re-embed peaks ~2.5GiB) makes the HOST kernel pick a victim — it has
+    # killed jobs before. With the limit, only this container is killed, and
+    # `restart: unless-stopped` brings it back. Leave ~0.6GB for the host and the
+    # neighbour; raise it only on a bigger machine. memswap = mem: no swap thrash.
+    mem_limit: 3200m
+    memswap_limit: 3200m
+    # Docker's default json-file logs grow without bound.
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
     volumes:
       # *.duckdb + raw tender JSON, and the ChromaDB vector store — both
       # must survive a container restart/rebuild, hence bind mounts to

@@ -121,7 +121,27 @@ docker compose exec bot python -m prozorro.etl.raw_store   # inside the running 
 # or, locally:  python -m prozorro.etl.raw_store --raw-dir data/raw
 ```
 
-## 5. Debugging a flagged answer
+## 5. Protecting a public bot (limits, spend cap, health)
+
+The bot answers anyone who finds it, using your OpenAI key. Three layers, all set
+in `.env` (defaults shown in `.env.example`):
+
+- **Per-chat rate limit** — one request in flight, 12 per 10 minutes, 60 per UTC day
+  (`RATE_LIMIT_*`). Applies to anything that calls the LLM; `/stats`, `/analyze` and
+  charts are free and unlimited.
+- **Daily spend cap** — `DAILY_LLM_BUDGET_USD` (default 2.0, `0` = off). Estimated from
+  the token usage OpenAI reports and kept in `data/llm_usage.json`, so a restart does not
+  reset it. At the cap every new LLM request gets a polite refusal until 00:00 UTC.
+  At gpt-4o-mini prices a typical answer costs well under a cent.
+- **Container limits** — `docker-compose.yml` caps the bot at 3.2 GB (so an out-of-memory
+  event kills the bot container, not the neighbour on the same host) and rotates its logs.
+
+**Admin setup.** Send `/id` to the bot, put the number in `ADMIN_IDS=` in `.env`, and
+`docker compose up -d` (a restart is enough; no rebuild for `.env` changes). Admins get
+`/health`: data age, row counts, memory vs limit, disk, last sync result, today's AI spend.
+Non-admins get no reply to `/health`.
+
+## 6. Debugging a flagged answer
 
 The generated/executed SQL for each text-to-SQL attempt is logged at `DEBUG`
 level (it used to be unconditional `print()` output). Set `LOG_LEVEL=DEBUG` in

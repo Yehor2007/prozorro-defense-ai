@@ -18,6 +18,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 
 from prozorro.llm import client as llm_client
+from prozorro.llm.usage import BudgetExceededError
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +115,8 @@ def rewrite_standalone(history: list[Exchange], query: str, model: str | None) -
     ]
     try:
         raw = llm_client.chat(messages, model)
+    except BudgetExceededError:
+        raise
     except Exception:
         logger.warning("Standalone-question rewrite failed — using the original text", exc_info=True)
         return query

@@ -12,7 +12,9 @@ from aiogram.types import CallbackQuery, Message
 from bot import state
 from bot.dbqueries import fetch_stats, fetch_tender
 from bot.formatting import format_stats, format_tender_analysis
+from bot.health import collect, format_health
 from bot.keyboards import BTN_SQL, MAIN_KEYBOARD, SCHEMES_KEYBOARD, charts_keyboard, parse_chart_callback
+from bot.limits import admission
 from bot.messaging import answer_with_placeholder, send_chart
 from bot.texts import (
     ANOMALY_SCAN_QUERY,
@@ -23,7 +25,7 @@ from bot.texts import (
 from prozorro.charts.auto import auto_chart
 from prozorro.charts.catalog import BY_ID, build_chart
 from prozorro.charts.data import ChartFilters
-from prozorro.config import TOP_K
+from prozorro.config import ADMIN_IDS, TOP_K
 from prozorro.db import BUSY_MESSAGE, DatabaseBusyError
 from prozorro.investigations.pipeline import run_investigation
 from prozorro.routing.router import answer_query
@@ -45,6 +47,18 @@ async def cmd_stats(message: Message, db_path: Path) -> None:
         await message.answer(BUSY_MESSAGE)
         return
     await message.answer(format_stats(stats))
+
+
+async def cmd_id(message: Message) -> None:
+    """Lets an operator find the id to put in ADMIN_IDS. Harmless to everyone else."""
+    await message.answer(f"Ваш Telegram ID: {message.chat.id}")
+
+
+async def cmd_health(message: Message, collection, db_path: Path) -> None:
+    if message.chat.id not in ADMIN_IDS:
+        return  # silent for everyone else: the command is not advertised
+    info = await asyncio.to_thread(collect, db_path, collection, admission)
+    await message.answer(format_health(info))
 
 
 async def cmd_analyze(message: Message, command: CommandObject, db_path: Path) -> None:

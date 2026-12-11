@@ -3,11 +3,13 @@ startup staleness catch-up."""
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 
 from apscheduler.events import EVENT_JOB_MISSED
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
+from bot import state
 from prozorro import config
 from prozorro.etl import update
 
@@ -38,8 +40,15 @@ async def scheduled_update_job() -> None:
     try:
         result = await asyncio.to_thread(update.run_update)
         logger.info("Scheduled update finished: %s", result)
+        result = result if isinstance(result, dict) else {}
+        record_sync(result.get("status", "ok"), result.get("n_tenders"))
     except Exception:
         logger.exception("Scheduled incremental update failed")
+        record_sync("failed")
+
+
+def record_sync(status: str, n_tenders: int | None = None) -> None:
+    state.last_sync = {"at": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"), "status": status, "n_tenders": n_tenders}
 
 
 

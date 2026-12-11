@@ -109,6 +109,48 @@ UPDATE_SCHEDULE_MINUTE = int(os.getenv("UPDATE_SCHEDULE_MINUTE", "0"))
 UPDATE_STALE_THRESHOLD_HOURS = float(os.getenv("UPDATE_STALE_THRESHOLD_HOURS", "30"))
 
 # --------------------------------------------------------------------------
+# Public-bot safety (who may spend the OpenAI key, and how much)
+# --------------------------------------------------------------------------
+def _int_set(name: str) -> frozenset[int]:
+    """Comma/space separated integers from the environment; junk entries are ignored."""
+    raw = os.getenv(name, "")
+    return frozenset(int(t) for t in raw.replace(",", " ").split() if t.lstrip("-").isdigit())
+
+
+# Telegram chat ids allowed to use /health and exempt from the per-chat rate
+# limit. In a private chat the chat id equals the user id; the bot's /id command
+# tells you yours.
+ADMIN_IDS = _int_set("ADMIN_IDS")
+
+# Per-chat limits on LLM-backed requests (free text, anomaly scan, investigations).
+# /stats, /analyze and charts do not call the LLM and are not limited.
+RATE_LIMIT_MAX_REQUESTS = int(os.getenv("RATE_LIMIT_MAX_REQUESTS", "12"))
+RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "600"))
+RATE_LIMIT_DAILY_MAX = int(os.getenv("RATE_LIMIT_DAILY_MAX", "60"))
+
+# Hard cap on the day's estimated OpenAI spend (UTC day), counted from the token
+# usage the API reports and surviving restarts. 0 disables the cap.
+DAILY_LLM_BUDGET_USD = float(os.getenv("DAILY_LLM_BUDGET_USD", "2.0"))
+USAGE_PATH = Path(os.getenv("USAGE_PATH", "data/llm_usage.json"))
+
+
+def describe() -> dict[str, object]:
+    """The effective, non-secret configuration — logged at startup so "what is this
+    process actually running with?" has an answer in the logs."""
+    return {
+        "llm_provider": LLM_PROVIDER,
+        "llm_model": OPENAI_MODEL if LLM_PROVIDER == "openai" else LLM_MODEL,
+        "db_path": str(DB_PATH),
+        "chroma_path": str(CHROMA_PATH),
+        "nightly_sync": f"{UPDATE_SCHEDULE_HOUR:02d}:{UPDATE_SCHEDULE_MINUTE:02d}",
+        "rate_limit": f"{RATE_LIMIT_MAX_REQUESTS}/{RATE_LIMIT_WINDOW_SECONDS}s, {RATE_LIMIT_DAILY_MAX}/day per chat",
+        "daily_llm_budget_usd": DAILY_LLM_BUDGET_USD or "off",
+        "admins": len(ADMIN_IDS),
+        "log_level": LOG_LEVEL,
+    }
+
+
+# --------------------------------------------------------------------------
 # Telegram
 # --------------------------------------------------------------------------
 TELEGRAM_MSG_LIMIT = 4096

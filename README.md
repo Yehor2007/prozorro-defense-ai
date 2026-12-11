@@ -123,6 +123,10 @@ docker compose logs -f bot
 
 Nightly incremental data syncs and startup staleness recovery run automatically once the container is live — no manual intervention required post-deployment. See `DEPLOY.md` for GPU/remote-Ollama variants and additional operational detail, and `CONTEXT.md` for the full engineering log of every issue found and fixed through live testing on the deployed system.
 
+## Operating a public bot
+
+Per-chat rate limits, a persistent daily OpenAI spend cap, an admin-only `/health`, and container memory/log limits are described in [DEPLOY.md](DEPLOY.md#5-protecting-a-public-bot-limits-spend-cap-health).
+
 ## Project layout
 
 ```
