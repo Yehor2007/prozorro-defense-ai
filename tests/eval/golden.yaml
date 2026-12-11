@@ -272,7 +272,7 @@
   route: sql
   requires: timeline
   checks:
-    - {type: number_near, sql: "SELECT COUNT(*) FROM tenders WHERE supplier_scale = 'micro' AND supplier_name NOT IN ('Оборонний постачальник', 'Приховано')", tol_pct: 3}
+    - {type: number_near, sql: "SELECT COUNT(*) FROM tenders WHERE supplier_scale = 'micro'", tol_pct: 3}
 
 - id: bidders-total
   query: "скільки всього пропозицій подали учасники"
