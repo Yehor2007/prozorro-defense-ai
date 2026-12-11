@@ -268,11 +268,11 @@
     - {type: number_near, sql: "SELECT AVG(bidding_days) FROM tenders WHERE bidding_days IS NOT NULL", tol_pct: 5}
 
 - id: sme-winners
-  query: "скільки тендерів виграли мікро- або малі підприємства"
+  query: "скільки тендерів виграли мікропідприємства"
   route: sql
   requires: timeline
   checks:
-    - {type: number_near, sql: "SELECT COUNT(*) FROM tenders WHERE supplier_scale IN ('micro', 'small')", tol_pct: 5}
+    - {type: number_near, sql: "SELECT COUNT(*) FROM tenders WHERE supplier_scale = 'micro' AND supplier_name NOT IN ('Оборонний постачальник', 'Приховано')", tol_pct: 3}
 
 - id: bidders-total
   query: "скільки всього пропозицій подали учасники"
