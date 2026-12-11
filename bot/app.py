@@ -27,6 +27,7 @@ import os
 import chromadb
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandStart
+from aiogram.types import BotCommand
 
 from bot import handlers
 from bot.keyboards import BTN_ANOMALY, BTN_CHARTS, BTN_RAG, BTN_SCHEMES, BTN_SQL
@@ -39,6 +40,28 @@ from prozorro.logging_setup import setup_logging
 from prozorro.vector.embedder import Embedder
 
 logger = logging.getLogger(__name__)
+
+
+# The "/" menu Telegram shows in every chat. Unlike the button keyboard (which a
+# client only replaces when the bot sends a new one, i.e. on /start), this updates
+# for everyone at once, so new features are discoverable without re-/start.
+# /health is deliberately absent: it is admin-only and not advertised.
+COMMANDS = [
+    BotCommand(command="start", description="Почати та показати кнопки"),
+    BotCommand(command="charts", description="📈 Графіки"),
+    BotCommand(command="schemes", description="🚨 Пошук схем (аудит)"),
+    BotCommand(command="stats", description="Статистика бази даних"),
+    BotCommand(command="analyze", description="Аналіз тендера за номером"),
+    BotCommand(command="id", description="Показати мій Telegram ID"),
+]
+
+
+async def publish_commands(bot: Bot) -> None:
+    """Never fatal: a Telegram hiccup here must not stop the bot from serving."""
+    try:
+        await bot.set_my_commands(COMMANDS)
+    except Exception:
+        logger.warning("Could not publish the command menu", exc_info=True)
 
 
 def migrate_database(db_path) -> None:
@@ -88,6 +111,7 @@ async def main() -> None:
     llm_client.health_check()
 
     bot = Bot(token=token)
+    await publish_commands(bot)
     dp = Dispatcher()
     dp.message.register(handlers.cmd_start, CommandStart())
     dp.message.register(handlers.cmd_stats, Command("stats"))
