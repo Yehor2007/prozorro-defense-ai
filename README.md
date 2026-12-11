@@ -31,21 +31,25 @@ An anti-corruption investigative assistant for Ukrainian defense procurement dat
 
 ## Key Features
 
-- **Hybrid Retrieval-Augmented Generation (RAG)** — a keyword-driven router dispatches each query to one of three engines: text-to-SQL analytics, vector similarity search (`ChromaDB` + multilingual sentence embeddings), or hardcoded investigative SQL templates — rather than relying on a single brittle approach for every question type.
+- **Hybrid Retrieval-Augmented Generation (RAG)** — a router dispatches each query to one of three engines: text-to-SQL analytics, vector similarity search (`ChromaDB` + multilingual sentence embeddings), or hardcoded investigative SQL templates. Clear-cut questions take a keyword fast path; ambiguous ones get a cheap LLM intent check, with the keyword rules as the fallback if that call fails.
+- **Conversation memory** — the last few exchanges per chat are used to rewrite a follow-up ("а скільки з них у 2026?") into a standalone question before routing; the history is never fed to the answer prompts, so it cannot leak into the evidence.
+- **Charts in Telegram** — a `/charts` menu with nine charts (top buyers and suppliers, CPV divisions, competition, regions, activity over time, budget vs award, …) filterable by period and defense-only, rendered as PNGs with matplotlib; ranking-shaped SQL answers also get an automatic bar chart. No LLM-written plotting code is ever executed.
+- **Correctness measured, not assumed** — a golden-query evaluation (43 Ukrainian questions, expected numbers computed by reference SQL against the live database) and a unit-test suite guard every change. Supplier identity is by EDRPOU code, not by name, and the price-deviation metric compares like with like (same CPV, procurement type and size band, at least 5 peers).
 - **AST-validated text-to-SQL pipeline** — LLM-generated SQL is never executed directly. Every query is parsed and validated at the **abstract syntax tree level** via `sqlglot` (single `SELECT`/`UNION` only, table whitelisting, no file-access functions) before it ever reaches the database, with an automatic self-correction retry loop on validation failure.
 - **Zero-injection-surface parameter binding** — the three built-in corruption-detection templates (tender-splitting, supplier-monopoly, and overpricing analysis) never string-interpolate LLM output into SQL; every extracted parameter is bound as a real query parameter.
 - **Deterministic evidence linking** — the LLM never generates links itself. Every tender ID cited in a response is cross-checked in code against what was actually retrieved before being turned into a clickable source link, eliminating hallucinated references by construction.
-- **Incremental ETL pipeline** — a resumable, idempotent data pipeline (extract → transform → load) that syncs only new or modified records since the last run, instead of re-processing the full dataset on every update.
+- **Incremental ETL pipeline** — a resumable, idempotent pipeline (extract → store → load) that syncs only new or modified records. DuckDB tables (`tenders`, `items`, `bids`, `lots`) have primary keys and are updated by transactional upsert — a tender and all its child rows are replaced together — and a full rebuild from the raw archive runs in bounded memory.
 - **Provider-agnostic LLM abstraction** — a single internal interface (`prozorro/llm/client.py`) switches between a locally-hosted open-weight model (Ollama) and a hosted API (OpenAI) via one environment variable, with zero changes to calling code.
 - **Self-healing job scheduler** — nightly data refreshes run via `APScheduler`, with a startup staleness check that automatically triggers a catch-up sync if a scheduled run was silently missed (e.g., after a host restart) — a real production failure mode identified and fixed through live testing.
-- **Containerized, production-deployed** — packaged with `Docker` and `docker-compose`, pinned dependency versions for reproducible builds, and currently running unattended on a cloud VPS.
+- **Safe to run in public** — per-chat rate limits, a persistent daily cap on estimated OpenAI spend, an admin-only `/health` (data age, row counts, memory, last sync, today's AI cost), and container memory and log limits.
+- **Containerized, production-deployed** — packaged with `Docker` and `docker-compose` (CPU-only PyTorch image, pinned dependencies), running unattended on a cloud VPS, with CI (lint + tests) on every push.
 
 ## Tech Stack
 
 | Category | Technologies |
 |---|---|
 | **Language** | Python 3.13 |
-| **Database & Analytics** | DuckDB (SQL analytics engine), Pandas (ETL transformation) |
+| **Database & Analytics** | DuckDB (SQL analytics engine), Pandas (ETL transformation), matplotlib (charts) |
 | **Vector Store / Embeddings** | ChromaDB, `sentence-transformers` (`intfloat/multilingual-e5-large`) |
 | **LLM Providers** | OpenAI API (`gpt-4o-mini`), Ollama (local open-weight models) |
 | **SQL Safety** | `sqlglot` — AST-level query parsing and validation |
@@ -64,12 +68,15 @@ An anti-corruption investigative assistant for Ukrainian defense procurement dat
 
 ```mermaid
 flowchart TD
-    U["User question<br/>(Telegram)"] --> FU{"Conversational<br/>follow-up?"}
-    FU -->|"yes (stateless bot)"| SF["Instant honest fallback —<br/>no wasted LLM call"]
-    FU -->|no| INV{"Investigation<br/>trigger word?"}
+    U["User question<br/>(Telegram)"] --> LIM{"Rate limit +<br/>daily budget"}
+    LIM -->|refused| BUSY["Polite refusal —<br/>no LLM call"]
+    LIM -->|ok| FU{"Follow-up that<br/>needs context?"}
+    FU -->|yes| MEM["Rewrite as standalone<br/>question (chat memory)"]
+    FU -->|no| INV
+    MEM --> INV{"Investigation<br/>trigger word?"}
 
     INV -->|"tender-splitting / monopoly / overpricing"| TPL["Hardcoded SQL template<br/>+ LLM param extraction"]
-    INV -->|no| R{"Keyword router"}
+    INV -->|no| R{"Router: keyword fast path,<br/>LLM intent check if ambiguous"}
 
     R -->|quantitative| SQLGEN["Text-to-SQL<br/>(LLM, schema-aware)"]
     R -->|qualitative| EMB["Embed query<br/>(multilingual-e5-large)"]
@@ -88,11 +95,11 @@ flowchart TD
 
     NARRATE --> LINK["Deterministic linkify —<br/>only verified tender_numbers"]
     ANSWER --> LINK
-    LINK --> OUT["Final answer"]
+    LINK --> OUT["Final answer<br/>(+ bar chart for rankings)"]
     REFUSE --> OUT
 ```
 
-**The router** is a curated keyword list rather than a trained classifier — a deliberate, documented tradeoff favoring predictability and debuggability over generality.
+**The router** is a curated keyword list with a cheap LLM check for the ambiguous cases, rather than a trained classifier — a deliberate, documented tradeoff favoring predictability and debuggability over generality. If the LLM check fails, the keyword rules decide.
 
 **The SQL path** never trusts model output directly: every generated query passes through an AST-level validation gate (`sqlglot`) before touching the database, with a bounded self-correction loop on rejection.
 
@@ -132,7 +139,7 @@ Per-chat rate limits, a persistent daily OpenAI spend cap, an admin-only `/healt
 ```
 prozorro/              the engine (no Telegram dependency)
   config.py            every path, env read and tunable constant
-  llm/                 provider-agnostic chat client (Ollama / OpenAI)
+  llm/                 provider-agnostic chat client (Ollama / OpenAI) and the daily spend ledger
   routing/             router (keyword fast path + LLM intent check) and per-chat memory
   db.py                DuckDB access that waits out the nightly merge
   sql/                 prompts, generation, validation gate, execution, narration
@@ -140,11 +147,11 @@ prozorro/              the engine (no Telegram dependency)
   investigations/      the three hardcoded corruption-pattern templates
   charts/              nine Telegram charts (matplotlib PNGs) + bar chart for ranking-shaped SQL answers
   formatting/          link / markdown helpers (one copy, shared)
-  etl/                 extract -> transform -> load, incremental update, raw store
-bot/                   Telegram interface (python -m bot)
+  etl/                 extract -> transform (flatten/clean) -> store (schema, upsert, chunked rebuild) -> load (embeddings), nightly update, raw store
+bot/                   Telegram interface (python -m bot): handlers, keyboards, rate limits, /health, scheduler
 cli.py                 same engine from a terminal
 tests/                 unit tests (no network, no LLM, no model download)
-tests/eval/            39 golden Ukrainian queries scored against reference SQL (make eval)
+tests/eval/            43 golden Ukrainian queries scored against reference SQL (make eval)
 ```
 
 ## Development
