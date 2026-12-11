@@ -9,9 +9,12 @@ to run it on a schedule; pick one, not both:
 
 **Option A — built in (default).** The bot (`bot/scheduler.py`) already starts an
 `AsyncIOScheduler` job at startup (see `scheduled_update_job()`), firing
-daily at `UPDATE_SCHEDULE_HOUR:UPDATE_SCHEDULE_MINUTE` (`.env`, default
-`3:00`). Nothing to configure beyond those two optional `.env` values —
-this is what runs when you `docker compose up -d`.
+at each hour in `UPDATE_SCHEDULE_HOURS` (`.env`, default `3,15`, i.e. 03:00 and
+15:00) at minute `UPDATE_SCHEDULE_MINUTE`, fetching at most
+`MAX_TENDERS_PER_RUN` (default 5,000) tenders per run. Runs never overlap: a
+tick that fires while the previous sync is still going is skipped. Nothing to
+configure beyond those optional `.env` values — this is what runs when you
+`docker compose up -d`.
 
 **Option B — system crontab**, if you'd rather the update run as a fully
 separate process (independent logs, independent failure domain from the
@@ -23,7 +26,7 @@ bot, works even if the bot container is down):
 ```
 
 If you use option B, remove/ignore the scheduler inside `bot/scheduler.py`
-by setting `UPDATE_SCHEDULE_HOUR`/`MINUTE` doesn't disable it — there's no
+by setting `UPDATE_SCHEDULE_HOURS`/`MINUTE` doesn't disable it — there's no
 env flag to turn the built-in scheduler off short of not running it, so
 pick one mechanism and don't run both against the same DuckDB file at
 once (the merge step in `prozorro/etl/update.py` isn't designed for two concurrent

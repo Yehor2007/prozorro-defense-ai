@@ -100,11 +100,21 @@ MIN_FAIR_SAMPLE_SIZE = 3
 # --------------------------------------------------------------------------
 # Incremental data sync
 # --------------------------------------------------------------------------
-# Safety cap for a single incremental run — a nightly sync should never
-# need anywhere near this many; if it does, something upstream (e.g. a
-# long outage) needs a human to look, not an unbounded catch-up crawl.
-MAX_TENDERS_PER_RUN = 2000
-UPDATE_SCHEDULE_HOUR = int(os.getenv("UPDATE_SCHEDULE_HOUR", "3"))
+# Safety cap for a single incremental run. Measured 2026-12: weekdays bring
+# ~1,850-3,100 relevant changed tenders a day, so the old 2,000 cap with one
+# run a day fell further behind every weekday. 5,000 per run x 2 runs a day
+# leaves ~3x headroom; a long outage still needs a human, not an unbounded crawl.
+MAX_TENDERS_PER_RUN = int(os.getenv("MAX_TENDERS_PER_RUN", "5000"))
+
+
+def _hours(raw: str, default: tuple[int, ...]) -> tuple[int, ...]:
+    """'3,15' -> (3, 15): valid hours only, sorted, unique; default if none are valid."""
+    hours = sorted({int(t) for t in raw.replace(",", " ").split() if t.isdigit() and int(t) < 24})
+    return tuple(hours) or default
+
+
+# Hours (container time, UTC on the server) at which the incremental sync runs.
+UPDATE_SCHEDULE_HOURS = _hours(os.getenv("UPDATE_SCHEDULE_HOURS", "3,15"), (3, 15))
 UPDATE_SCHEDULE_MINUTE = int(os.getenv("UPDATE_SCHEDULE_MINUTE", "0"))
 UPDATE_STALE_THRESHOLD_HOURS = float(os.getenv("UPDATE_STALE_THRESHOLD_HOURS", "30"))
 
@@ -142,7 +152,8 @@ def describe() -> dict[str, object]:
         "llm_model": OPENAI_MODEL if LLM_PROVIDER == "openai" else LLM_MODEL,
         "db_path": str(DB_PATH),
         "chroma_path": str(CHROMA_PATH),
-        "nightly_sync": f"{UPDATE_SCHEDULE_HOUR:02d}:{UPDATE_SCHEDULE_MINUTE:02d}",
+        "sync_schedule": ", ".join(f"{h:02d}:{UPDATE_SCHEDULE_MINUTE:02d}" for h in UPDATE_SCHEDULE_HOURS),
+        "sync_cap_per_run": MAX_TENDERS_PER_RUN,
         "rate_limit": f"{RATE_LIMIT_MAX_REQUESTS}/{RATE_LIMIT_WINDOW_SECONDS}s, {RATE_LIMIT_DAILY_MAX}/day per chat",
         "daily_llm_budget_usd": DAILY_LLM_BUDGET_USD or "off",
         "admins": len(ADMIN_IDS),

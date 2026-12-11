@@ -15,6 +15,8 @@ from prozorro.etl import update
 
 logger = logging.getLogger(__name__)
 
+_sync_running = False
+
 
 async def scheduled_update_job() -> None:
     """The nightly incremental sync (see prozorro/etl/update.py). Runs in a worker
@@ -36,6 +38,13 @@ async def scheduled_update_job() -> None:
     re-armed across the pause). The generous misfire_grace_time below
     reduces how often this happens; the startup staleness check is what
     actually recovers from it when it does."""
+    global _sync_running
+    if _sync_running:
+        # Two writers on one DuckDB file must never overlap (e.g. the startup
+        # catch-up still running when a scheduled tick fires).
+        logger.warning("Skipping incremental update: the previous one is still running.")
+        return
+    _sync_running = True
     logger.info("Starting scheduled incremental data update...")
     try:
         result = await asyncio.to_thread(update.run_update)
@@ -45,6 +54,8 @@ async def scheduled_update_job() -> None:
     except Exception:
         logger.exception("Scheduled incremental update failed")
         record_sync("failed")
+    finally:
+        _sync_running = False
 
 
 def record_sync(status: str, n_tenders: int | None = None) -> None:
@@ -63,12 +74,13 @@ def on_job_missed(event) -> None:
 
 
 def start_scheduler() -> AsyncIOScheduler:
-    update_hour = config.UPDATE_SCHEDULE_HOUR
+    hours = ",".join(str(h) for h in config.UPDATE_SCHEDULE_HOURS)
     update_minute = config.UPDATE_SCHEDULE_MINUTE
     scheduler = AsyncIOScheduler()
     scheduler.add_listener(on_job_missed, EVENT_JOB_MISSED)
     scheduler.add_job(
-        scheduled_update_job, "cron", hour=update_hour, minute=update_minute,
+        scheduled_update_job, "cron", hour=hours, minute=update_minute,
+        coalesce=True,
         # Generous on purpose: a nightly sync running an hour late (e.g.
         # after a host sleep/pause) is fine; running it not at all,
         # silently, is not. 1s is APScheduler's default, which is what
@@ -77,7 +89,10 @@ def start_scheduler() -> AsyncIOScheduler:
         misfire_grace_time=3600,
     )
     scheduler.start()
-    logger.info("Nightly incremental update scheduled for %02d:%02d", update_hour, update_minute)
+    logger.info(
+        "Incremental update scheduled daily at %s (minute %02d), cap %d tenders per run",
+        hours, update_minute, config.MAX_TENDERS_PER_RUN,
+    )
     return scheduler
 
 
