@@ -272,7 +272,7 @@
   route: sql
   requires: timeline
   checks:
-    - {type: number_near, sql: "SELECT COUNT(*) FROM tenders WHERE supplier_scale = 'micro'", tol_pct: 3}
+    - {type: number_near, sql: "SELECT COUNT(*) FROM tenders WHERE supplier_scale = 'micro'", tol_pct: 8}  # 8%: the bot may or may not drop masked suppliers (14,679 vs 15,694), both defensible
 
 - id: bidders-total
   query: "скільки всього пропозицій подали учасники"
