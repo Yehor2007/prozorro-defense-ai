@@ -16,6 +16,9 @@ from prozorro.etl import update
 logger = logging.getLogger(__name__)
 
 _sync_running = False
+# The bot's own embedding model, shared with the sync so the process never holds
+# two ~2 GB copies (set by start_scheduler; None = the sync loads its own).
+_embedder = None
 
 
 async def scheduled_update_job() -> None:
@@ -47,7 +50,7 @@ async def scheduled_update_job() -> None:
     _sync_running = True
     logger.info("Starting scheduled incremental data update...")
     try:
-        result = await asyncio.to_thread(update.run_update)
+        result = await asyncio.to_thread(update.run_update, embedder=_embedder)
         logger.info("Scheduled update finished: %s", result)
         result = result if isinstance(result, dict) else {}
         record_sync(result.get("status", "ok"), result.get("n_tenders"))
@@ -56,6 +59,9 @@ async def scheduled_update_job() -> None:
         record_sync("failed")
     finally:
         _sync_running = False
+# The bot's own embedding model, shared with the sync so the process never holds
+# two ~2 GB copies (set by start_scheduler; None = the sync loads its own).
+_embedder = None
 
 
 def record_sync(status: str, n_tenders: int | None = None) -> None:
@@ -73,7 +79,9 @@ def on_job_missed(event) -> None:
     )
 
 
-def start_scheduler() -> AsyncIOScheduler:
+def start_scheduler(embedder=None) -> AsyncIOScheduler:
+    global _embedder
+    _embedder = embedder
     hours = ",".join(str(h) for h in config.UPDATE_SCHEDULE_HOURS)
     update_minute = config.UPDATE_SCHEDULE_MINUTE
     scheduler = AsyncIOScheduler()

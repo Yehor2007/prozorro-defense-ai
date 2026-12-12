@@ -105,6 +105,10 @@ MIN_FAIR_SAMPLE_SIZE = 3
 # run a day fell further behind every weekday. 5,000 per run x 2 runs a day
 # leaves ~3x headroom; a long outage still needs a human, not an unbounded crawl.
 MAX_TENDERS_PER_RUN = int(os.getenv("MAX_TENDERS_PER_RUN", "5000"))
+# Tenders that are in DuckDB but missing from Chroma (an earlier re-embed was
+# killed after the merge had committed) are embedded at the end of each sync,
+# at most this many per run. 0 turns the repair off.
+MAX_VECTOR_REPAIR_PER_RUN = int(os.getenv("MAX_VECTOR_REPAIR_PER_RUN", "1000"))
 
 
 def _hours(raw: str, default: tuple[int, ...]) -> tuple[int, ...]:

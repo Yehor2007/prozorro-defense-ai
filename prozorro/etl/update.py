@@ -47,6 +47,7 @@ from prozorro.config import (
     DB_PATH,
     EMBEDDING_MODEL,
     MAX_TENDERS_PER_RUN,
+    MAX_VECTOR_REPAIR_PER_RUN,
     RAW_DIR,
 )
 from prozorro.db import connect_ro, connect_rw
@@ -129,13 +130,20 @@ def merge_into_duckdb(db_path: Path, tender_ids: list[str]) -> int:
     return n_merged
 
 
-def reembed_touched(db_path: Path, chroma_path: Path, tender_ids: list[str]) -> None:
+def reembed_touched(
+    db_path: Path, chroma_path: Path, tender_ids: list[str], embedder: Embedder | None = None,
+) -> None:
+    """Re-embed the touched tenders. Pass the caller's already-loaded `embedder`
+    when there is one: the bot process already holds the ~2 GB model, and loading
+    a second copy here pushed the container to 97% of its memory limit (measured
+    2026-12-12). Only a standalone run (CLI / cron) loads its own."""
     df = load.load_tenders_by_ids(db_path, tender_ids)
     if df.empty:
         logger.warning("Nothing to re-embed for the touched tender_ids — skipping Chroma step")
         return
 
-    embedder = Embedder(EMBEDDING_MODEL)
+    if embedder is None:
+        embedder = Embedder(EMBEDDING_MODEL)
     client = chromadb.PersistentClient(path=str(chroma_path))
     collection = client.get_or_create_collection(
         name=COLLECTION_NAME,
@@ -145,7 +153,48 @@ def reembed_touched(db_path: Path, chroma_path: Path, tender_ids: list[str]) -> 
     logger.info("Re-embedded %d tenders; collection now has %d items", len(df), collection.count())
 
 
-def run_update() -> dict:
+def missing_vector_ids(db_path: Path, collection, limit: int) -> list[str]:
+    """Tender ids in DuckDB with no vector in Chroma, newest change first."""
+    if limit <= 0:
+        return []
+    have = set(collection.get(include=[])["ids"])
+    con = connect_ro(db_path)
+    try:
+        rows = con.execute("SELECT tender_id FROM tenders ORDER BY date_modified DESC NULLS LAST").fetchall()
+    finally:
+        con.close()
+    return [tid for (tid,) in rows if tid not in have][:limit]
+
+
+def repair_missing_vectors(
+    db_path: Path, chroma_path: Path, embedder: Embedder | None = None, limit: int = MAX_VECTOR_REPAIR_PER_RUN,
+) -> int:
+    """Self-healing for the one gap the resume cursor can't see: if a re-embed dies
+    after the merge committed (e.g. the container was killed), those tenders are in
+    DuckDB but never in Chroma, and later syncs start past them. Found live
+    2026-12-12: 2,719 such tenders. Embeds up to `limit` per run; loads no model
+    when nothing is missing."""
+    collection = chromadb.PersistentClient(path=str(chroma_path)).get_or_create_collection(
+        name=COLLECTION_NAME, metadata={"hnsw:space": "cosine"},
+    )
+    ids = missing_vector_ids(db_path, collection, limit)
+    if not ids:
+        return 0
+    logger.info("Repairing %d tenders that are in DuckDB but missing from Chroma", len(ids))
+    reembed_touched(db_path, chroma_path, ids, embedder)
+    return len(ids)
+
+
+def _repair(embedder: Embedder | None) -> int:
+    try:
+        return repair_missing_vectors(DB_PATH, CHROMA_PATH, embedder)
+    except Exception:
+        # Never let the repair turn a good sync into a failed one; next run retries.
+        logger.exception("Vector repair failed")
+        return 0
+
+
+def run_update(embedder: Embedder | None = None) -> dict:
     """Returns a small summary dict — used by both the CLI entry point and
     the bot's scheduled job (so a failed/empty run can be logged
     without needing to parse stdout)."""
@@ -163,14 +212,14 @@ def run_update() -> dict:
 
     if not tender_ids:
         logger.info("No new or updated defense-relevant tenders since last sync.")
-        return {"status": "up_to_date", "since": since, "n_tenders": 0}
+        return {"status": "up_to_date", "since": since, "n_tenders": 0, "n_repaired": _repair(embedder)}
 
     n_merged = merge_into_duckdb(DB_PATH, tender_ids)
     if n_merged:
-        reembed_touched(DB_PATH, CHROMA_PATH, tender_ids)
+        reembed_touched(DB_PATH, CHROMA_PATH, tender_ids, embedder)
 
     logger.info("Incremental update complete: %d tenders touched.", n_merged)
-    return {"status": "ok", "since": since, "n_tenders": n_merged}
+    return {"status": "ok", "since": since, "n_tenders": n_merged, "n_repaired": _repair(embedder)}
 
 
 if __name__ == "__main__":

@@ -131,7 +131,7 @@ async def main() -> None:
     dp.callback_query.register(handlers.handle_scheme_callback, F.data.startswith("scheme:"))
     dp.callback_query.register(handlers.handle_chart_callback, F.data.startswith("chart:"))
 
-    start_scheduler()
+    start_scheduler(embedder)
     schedule_catch_up_if_stale(db_path)
 
     logger.info("Bot starting polling...")
