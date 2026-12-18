@@ -95,6 +95,7 @@ class Recorder:
         wrap("answer_sql_query", "sql")
         wrap("answer_vector_query", "vector")
         wrap("run_investigation", lambda a: f"investigation:{a[0]}")
+        wrap("answer_news", "news")
 
         orig_chat = llm_client.chat
 

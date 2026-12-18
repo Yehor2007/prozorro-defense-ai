@@ -15,7 +15,7 @@ def test_command_menu_is_valid_for_telegram():
 def test_admin_only_health_is_not_advertised_but_everything_else_is_registered():
     names = {c.command for c in app.COMMANDS}
     assert "health" not in names
-    assert {"start", "charts", "schemes", "stats", "analyze", "id"} == names
+    assert {"start", "charts", "schemes", "stats", "analyze", "news", "id"} == names
 
 
 def test_publishing_sends_the_menu_and_survives_a_telegram_error():

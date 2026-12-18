@@ -16,7 +16,7 @@ CHECK_TYPES = {
     "has_sources", "has_digit", "exact_fallback", "sql_positive",
 }
 ROUTES = {
-    "sql", "vector", "followup",
+    "sql", "vector", "followup", "news",
     "investigation:splitting", "investigation:monopoly", "investigation:overpricing",
 }
 
@@ -45,7 +45,7 @@ def test_case_is_well_formed(case):
 
 def test_every_route_family_is_covered():
     seen = {r.split(":")[0] for c in CASES for r in expected_routes(c)}
-    assert {"sql", "vector", "followup", "investigation"} <= seen
+    assert {"sql", "vector", "followup", "investigation", "news"} <= seen
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c["id"])

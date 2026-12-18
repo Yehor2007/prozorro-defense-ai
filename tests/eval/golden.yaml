@@ -9,7 +9,7 @@
 #   query     the user's message; {name} placeholders are filled from `fill`
 #   fill      {name: "SELECT ..."}  first column of the first row, computed live
 #   route     the path the answer must take (a string, or a list of acceptable ones):
-#             sql | vector | followup | investigation:splitting | investigation:monopoly | investigation:overpricing
+#             sql | vector | followup | news | investigation:splitting | investigation:monopoly | investigation:overpricing
 #   history   optional prior exchanges [{q, a}] (conversation-memory cases)
 #   requires  optional feature gate (memory | timeline | bids); the case is reported "unsupported" (not a
 #             failure) on code that predates the feature. Values: memory
@@ -323,3 +323,50 @@
   route: sql
   checks:
     - {type: sql_positive, sql: "SELECT COUNT(*) FROM tenders"}
+
+# ------------------------------------------------------------------ search by news
+# Article texts are written for this file in our own words (never copied from a
+# media outlet). Long multi-sentence messages take the news path automatically.
+- id: news-kolibri-drones
+  query: >-
+    У серпні 2025 року Державна прикордонна служба України оголосила закупівлю
+    безпілотників «Колібрі». Тендер виграло ТОВ «Техавтофарт Південь», яке знизило
+    ціну приблизно до 760 млн грн. За даними слідства, після перемоги від компанії
+    вимагали відкат у мільйон доларів і погрожували зірвати приймання дронів.
+    Керівництво фірми звернулося до НАБУ, і схему викрили. Тепер суд затвердив
+    угоду зі слідством для одного з учасників. Пов'язана з ним інша компанія
+    раніше отримувала від Агенції оборонних закупівель прямі контракти без
+    відкритих торгів на мільярди гривень.
+  route: news
+  checks:
+    - {type: contains_any, values: ["ТЕХАВТОФАРТ", "Техавтофарт"]}
+    - {type: contains_any, values: ["UA-2026-08-31-011705-a"]}
+    - {type: contains_any, values: ["ще не завантажено"]}
+    - {type: sql_positive, sql: "SELECT COUNT(*) FROM tenders WHERE supplier_edrpou = '44287456'"}
+
+- id: news-unknown-company
+  query: >-
+    Журналісти з'ясували, що ТОВ «Зоряний Горизонт Плюс» отримало замовлення від
+    комунального підприємства «Тестводсервіс» на постачання сенсорних рукавичок
+    «Хамелеон-9000». Ціна за пару виявилася вчетверо вищою за ринкову. Компанію
+    зареєстрували лише за місяць до торгів, а її засновник раніше не мав жодного
+    досвіду в цій сфері. Депутати вимагають перевірки, а підприємство поки не
+    коментує ситуацію. Правоохоронці відкрили провадження за статтею про
+    розтрату бюджетних коштів і вже провели перші обшуки в офісі компанії.
+  route: news
+  checks:
+    - {type: contains_any, values: ["не знайдено"]}
+    - {type: not_contains, values: ["prozorro.gov.ua/tender"]}
+
+- id: news-not-procurement
+  query: >-
+    Цієї осені в Карпатах випав ранній сніг, і туристичні стежки на Говерлу
+    тимчасово закрили. Рятувальники радять не виходити в гори без перевіреного
+    прогнозу погоди та теплого одягу. Синоптики обіцяють, що вже наступного тижня
+    потеплішає, а сніг на нижчих висотах розтане. Тим часом у долинах триває
+    сезон грибів, і місцеві жителі збирають білі гриби та лисички. Найкращий час
+    для походу, кажуть гіди, — ранок після дощу, коли ліс ще тихий і прохолодний.
+  route: news
+  checks:
+    - {type: contains_any, values: ["не знайшов компаній"]}
+

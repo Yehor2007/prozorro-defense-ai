@@ -32,9 +32,10 @@ An anti-corruption investigative assistant for Ukrainian defense procurement dat
 ## Key Features
 
 - **Hybrid Retrieval-Augmented Generation (RAG)** — a router dispatches each query to one of three engines: text-to-SQL analytics, vector similarity search (`ChromaDB` + multilingual sentence embeddings), or hardcoded investigative SQL templates. Clear-cut questions take a keyword fast path; ambiguous ones get a cheap LLM intent check, with the keyword rules as the fallback if that call fails.
+- **Search by news** — paste or forward a news article (or use `/news`) and the bot reports what Prozorro holds about it: the companies it names (with their other contracts, single-bidder share and frequent co-bidders), the buyers, and the products — plus an explicit list of what is *not* in the data and why (period not loaded, supplier masked under martial law, direct defense contracts). The LLM only extracts entities as JSON; the queries are fixed and parametrised and the report is assembled deterministically, so no model writes a sentence about a real company. Personal names are never extracted or printed.
 - **Conversation memory** — the last few exchanges per chat are used to rewrite a follow-up ("а скільки з них у 2026?") into a standalone question before routing; the history is never fed to the answer prompts, so it cannot leak into the evidence.
 - **Charts in Telegram** — a `/charts` menu with nine charts (top buyers and suppliers, CPV divisions, competition, regions, activity over time, budget vs award, …) filterable by period and defense-only, rendered as PNGs with matplotlib; ranking-shaped SQL answers also get an automatic bar chart. No LLM-written plotting code is ever executed.
-- **Correctness measured, not assumed** — a golden-query evaluation (43 Ukrainian questions, expected numbers computed by reference SQL against the live database) and a unit-test suite guard every change. Supplier identity is by EDRPOU code, not by name, and the price-deviation metric compares like with like (same CPV, procurement type and size band, at least 5 peers).
+- **Correctness measured, not assumed** — a golden-query evaluation (46 Ukrainian cases, including three news articles written for the test set, expected numbers computed by reference SQL against the live database) and a unit-test suite guard every change. Supplier identity is by EDRPOU code, not by name, and the price-deviation metric compares like with like (same CPV, procurement type and size band, at least 5 peers).
 - **AST-validated text-to-SQL pipeline** — LLM-generated SQL is never executed directly. Every query is parsed and validated at the **abstract syntax tree level** via `sqlglot` (single `SELECT`/`UNION` only, table whitelisting, no file-access functions) before it ever reaches the database, with an automatic self-correction retry loop on validation failure.
 - **Zero-injection-surface parameter binding** — the three built-in corruption-detection templates (tender-splitting, supplier-monopoly, and overpricing analysis) never string-interpolate LLM output into SQL; every extracted parameter is bound as a real query parameter.
 - **Deterministic evidence linking** — the LLM never generates links itself. Every tender ID cited in a response is cross-checked in code against what was actually retrieved before being turned into a clickable source link, eliminating hallucinated references by construction.
@@ -70,7 +71,12 @@ An anti-corruption investigative assistant for Ukrainian defense procurement dat
 flowchart TD
     U["User question<br/>(Telegram)"] --> LIM{"Rate limit +<br/>daily budget"}
     LIM -->|refused| BUSY["Polite refusal —<br/>no LLM call"]
-    LIM -->|ok| FU{"Follow-up that<br/>needs context?"}
+    LIM -->|ok| NEWS{"Pasted or forwarded<br/>news article?"}
+    NEWS -->|yes| NX["LLM extracts companies,<br/>buyers, products (JSON)"]
+    NX --> NQ["Fixed SQL: profiles,<br/>co-bidders, coverage gaps"]
+    NQ --> NR["Deterministic report<br/>found / more / not in data"]
+    NR --> LINK
+    NEWS -->|no| FU{"Follow-up that<br/>needs context?"}
     FU -->|yes| MEM["Rewrite as standalone<br/>question (chat memory)"]
     FU -->|no| INV
     MEM --> INV{"Investigation<br/>trigger word?"}

@@ -18,6 +18,7 @@ from bot.limits import admission
 from bot.messaging import answer_with_placeholder, send_chart
 from bot.texts import (
     ANOMALY_SCAN_QUERY,
+    NEWS_PROMPT,
     SCHEME_PARAM_PROMPTS,
     SPLITTING_SCAN_QUERY,
     WELCOME_TEXT,
@@ -28,6 +29,7 @@ from prozorro.charts.data import ChartFilters
 from prozorro.config import ADMIN_IDS, TOP_K
 from prozorro.db import BUSY_MESSAGE, DatabaseBusyError
 from prozorro.investigations.pipeline import run_investigation
+from prozorro.news.pipeline import answer_news
 from prozorro.routing.router import answer_query
 from prozorro.sql.pipeline import answer_sql_query
 from prozorro.vector.embedder import Embedder
@@ -80,6 +82,22 @@ async def cmd_analyze(message: Message, command: CommandObject, db_path: Path) -
 
     tender, category_avg = found
     await message.answer(format_tender_analysis(tender, category_avg))
+
+
+NEWS_ERROR_TEXT = "Сталася помилка під час перевірки новини. Спробуйте ще раз."
+
+
+async def cmd_news(message: Message, command: CommandObject, db_path: Path, llm_model: str) -> None:
+    """/news <text> checks the text right away; a bare /news waits for the next message."""
+    text = (command.args or "").strip()
+    if not text:
+        state.pending_mode[message.chat.id] = "news"
+        await message.answer(NEWS_PROMPT)
+        return
+    await answer_with_placeholder(
+        message, answer_news, db_path, llm_model, text,
+        error_text=NEWS_ERROR_TEXT, log_message="News check failed",
+    )
 
 
 async def handle_mode_button(message: Message) -> None:
@@ -172,11 +190,14 @@ async def handle_scheme_callback(callback: CallbackQuery, db_path: Path, llm_mod
 
 
 async def handle_query(message: Message, collection, embedder: Embedder, db_path: Path, llm_model: str) -> None:
-    query = (message.text or "").strip()
+    # A forwarded channel post with a photo carries its text as a caption.
+    query = (message.text or message.caption or "").strip()
     if not query:
         return
 
     forced_mode = state.pending_mode.pop(message.chat.id, None)
+    if forced_mode is None and getattr(message, "forward_origin", None) is not None:
+        forced_mode = "news"  # a forwarded post is something to check, whatever its length
 
     # answer_query/answer_sql_query/answer_vector_query (and the LLM/DuckDB
     # calls under them) are synchronous and can take tens of seconds — the
@@ -185,6 +206,8 @@ async def handle_query(message: Message, collection, embedder: Embedder, db_path
         work, args = answer_sql_query, (db_path, llm_model, query)
     elif forced_mode == "vector":
         work, args = answer_vector_query, (collection, embedder, llm_model, query, TOP_K)
+    elif forced_mode == "news":
+        work, args = answer_news, (db_path, llm_model, query)
     elif forced_mode and forced_mode.startswith("investigation:"):
         kind = forced_mode.split(":", 1)[1]
         work, args = run_investigation, (kind, db_path, llm_model, query)

@@ -52,6 +52,7 @@ COMMANDS = [
     BotCommand(command="schemes", description="🚨 Пошук схем (аудит)"),
     BotCommand(command="stats", description="Статистика бази даних"),
     BotCommand(command="analyze", description="Аналіз тендера за номером"),
+    BotCommand(command="news", description="📰 Перевірити новину"),
     BotCommand(command="id", description="Показати мій Telegram ID"),
 ]
 
@@ -120,6 +121,7 @@ async def main() -> None:
     dp.message.register(handlers.cmd_charts, Command("charts"))
     dp.message.register(handlers.cmd_id, Command("id"))
     dp.message.register(handlers.cmd_health, Command("health"))
+    dp.message.register(handlers.cmd_news, Command("news"))
     # Button handlers must be registered before the generic text handler —
     # aiogram dispatches to the first handler whose filters match, and
     # these exact-text filters would otherwise never be reached.
@@ -128,6 +130,7 @@ async def main() -> None:
     dp.message.register(handlers.cmd_schemes, F.text == BTN_SCHEMES)
     dp.message.register(handlers.cmd_charts, F.text == BTN_CHARTS)
     dp.message.register(handlers.handle_query, F.text)
+    dp.message.register(handlers.handle_query, F.caption)  # forwarded posts with a photo
     dp.callback_query.register(handlers.handle_scheme_callback, F.data.startswith("scheme:"))
     dp.callback_query.register(handlers.handle_chart_callback, F.data.startswith("chart:"))
 

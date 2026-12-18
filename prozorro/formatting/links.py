@@ -23,6 +23,7 @@ PROZORRO_TENDER_URL_TEMPLATE = "https://prozorro.gov.ua/tender/{tender_number}"
 _MD_LINK_RE = re.compile(r"\[([^\]]*)\]\((?:https?://|www\.)[^)]*\)")
 _BARE_URL_RE = re.compile(r"\b(?:https?://|www\.)\S+")
 _TENDER_ID_RE = re.compile(r"\bUA-\d{4}-\d{2}-\d{2}-\d{6}-[A-Za-zА-Яа-яЇїІіЄєҐґ]\b")
+TENDER_ID_RE = _TENDER_ID_RE  # public: also used to pull tender numbers out of news text
 
 
 def strip_fabricated_links(text: str) -> str:

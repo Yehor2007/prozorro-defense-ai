@@ -1,5 +1,5 @@
-"""Decide which path answers a question: follow-up fallback, an investigation
-template, SQL, or vector search — then dispatch to it."""
+"""Decide which path answers a question: follow-up fallback, a pasted news article,
+an investigation template, SQL, or vector search — then dispatch to it."""
 
 import logging
 import re
@@ -9,6 +9,7 @@ from prozorro.investigations.classify import classify_investigation
 from prozorro.investigations.pipeline import run_investigation
 from prozorro.llm import client as llm_client
 from prozorro.llm.usage import BudgetExceededError
+from prozorro.news.pipeline import answer_news
 from prozorro.routing.memory import Exchange, depends_on_context, rewrite_standalone
 from prozorro.sql.pipeline import answer_sql_query
 from prozorro.vector.embedder import Embedder
@@ -151,12 +152,30 @@ def is_conversational_followup(query: str) -> bool:
     return any(re.search(r"(?<!\w)" + re.escape(marker), q) for marker in FOLLOWUP_MARKERS)
 
 
+# A pasted article, not a question: long and made of several sentences. Questions
+# stay short even when detailed (the longest non-news golden query is 63 characters),
+# while short Telegram news posts start around 400; the sentence count keeps a long
+# one-sentence question (a list of items) on its normal route.
+NEWS_MIN_CHARS = 400
+NEWS_MIN_SENTENCES = 3
+_SENTENCE_END_RE = re.compile(r"[.!?…](?:\s|$)")
+
+
+def looks_like_news(text: str) -> bool:
+    text = text.strip()
+    return len(text) >= NEWS_MIN_CHARS and len(_SENTENCE_END_RE.findall(text)) >= NEWS_MIN_SENTENCES
+
+
 def answer_query(
     collection, embedder: Embedder, db_path: Path, llm_model: str, query: str, top_k: int,
     history: list[Exchange] | None = None,
 ) -> str:
     """Answer one message. `history` is the chat's recent exchanges (oldest first):
     a message that depends on them is first rewritten into a standalone question."""
+    if looks_like_news(query):
+        logger.info("Routed message to the news path (%d characters)", len(query))
+        return answer_news(db_path, llm_model, query)
+
     if history and depends_on_context(query):
         query = rewrite_standalone(history, query, llm_model)
     elif is_conversational_followup(query):
