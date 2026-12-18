@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+<defs><filter id="grain"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="3"/>
+<feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.09 0"/><feComposite in2="SourceGraphic" operator="in"/></filter></defs>
+<rect width="640" height="360" fill="#ECE6D8"/>
+<path d="M0 34 H640" stroke="#B9B2A3" stroke-width="2"/><text x="10" y="29" font-family="Helvetica Neue, Arial" font-weight="800" font-size="12" fill="#8E8778">200</text><path d="M0 72 H640" stroke="#B9B2A3" stroke-width="2"/><text x="10" y="67" font-family="Helvetica Neue, Arial" font-weight="800" font-size="12" fill="#8E8778">190</text><path d="M0 110 H640" stroke="#B9B2A3" stroke-width="2"/><text x="10" y="105" font-family="Helvetica Neue, Arial" font-weight="800" font-size="12" fill="#8E8778">180</text><path d="M0 148 H640" stroke="#B9B2A3" stroke-width="2"/><text x="10" y="143" font-family="Helvetica Neue, Arial" font-weight="800" font-size="12" fill="#8E8778">170</text><path d="M0 186 H640" stroke="#B9B2A3" stroke-width="2"/><text x="10" y="181" font-family="Helvetica Neue, Arial" font-weight="800" font-size="12" fill="#8E8778">160</text><path d="M0 224 H640" stroke="#B9B2A3" stroke-width="2"/><text x="10" y="219" font-family="Helvetica Neue, Arial" font-weight="800" font-size="12" fill="#8E8778">150</text><path d="M0 262 H640" stroke="#B9B2A3" stroke-width="2"/><text x="10" y="257" font-family="Helvetica Neue, Arial" font-weight="800" font-size="12" fill="#8E8778">140</text>
+<path d="M300 0 L380 0 L520 296 L160 296 Z" fill="#FFF3B0" opacity="0.45"/>
+<g transform="translate(78 168) scale(0.5) translate(-256 -272)"><path d="M256 126 C330 126 372 232 372 302 C372 374 322 420 256 420 C190 420 140 374 140 302 C140 232 182 126 256 126 Z" fill="#FBF4E6" stroke="#1B1B1B" stroke-width="6"/><path d="M200 286 h28 M278 286 h28" stroke="#1B1B1B" stroke-width="7" stroke-linecap="round"/><path d="M232 344 h44" stroke="#1B1B1B" stroke-width="6" stroke-linecap="round"/><g transform="rotate(-8 300 392)"><path d="M262 372 L274 360 H336 V420 H274 L262 408 Z" fill="#FFFFFF" stroke="#1B1B1B" stroke-width="5"/><text x="306" y="404" text-anchor="middle" font-family="Helvetica Neue, Arial" font-weight="800" font-size="30" fill="#1B1B1B">7₴</text></g></g><g transform="translate(196 168) scale(0.5) translate(-256 -272)"><path d="M256 126 C330 126 372 232 372 302 C372 374 322 420 256 420 C190 420 140 374 140 302 C140 232 182 126 256 126 Z" fill="#FBF4E6" stroke="#1B1B1B" stroke-width="6"/><circle cx="214" cy="288" r="10" fill="#1B1B1B"/><circle cx="292" cy="288" r="10" fill="#1B1B1B"/><path d="M232 344 h44" stroke="#1B1B1B" stroke-width="6" stroke-linecap="round"/><g transform="rotate(-8 300 392)"><path d="M262 372 L274 360 H336 V420 H274 L262 408 Z" fill="#FFFFFF" stroke="#1B1B1B" stroke-width="5"/><text x="306" y="404" text-anchor="middle" font-family="Helvetica Neue, Arial" font-weight="800" font-size="30" fill="#1B1B1B">7₴</text></g></g><g transform="translate(444 168) scale(0.5) translate(-256 -272)"><path d="M256 126 C330 126 372 232 372 302 C372 374 322 420 256 420 C190 420 140 374 140 302 C140 232 182 126 256 126 Z" fill="#FBF4E6" stroke="#1B1B1B" stroke-width="6"/><circle cx="224" cy="288" r="10" fill="#1B1B1B"/><circle cx="302" cy="288" r="10" fill="#1B1B1B"/><path d="M232 344 h44" stroke="#1B1B1B" stroke-width="6" stroke-linecap="round"/><g transform="rotate(-8 300 392)"><path d="M262 372 L274 360 H336 V420 H274 L262 408 Z" fill="#FFFFFF" stroke="#1B1B1B" stroke-width="5"/><text x="306" y="404" text-anchor="middle" font-family="Helvetica Neue, Arial" font-weight="800" font-size="30" fill="#1B1B1B">7₴</text></g></g><g transform="translate(562 168) scale(0.5) translate(-256 -272)"><path d="M256 126 C330 126 372 232 372 302 C372 374 322 420 256 420 C190 420 140 374 140 302 C140 232 182 126 256 126 Z" fill="#FBF4E6" stroke="#1B1B1B" stroke-width="6"/><path d="M200 286 h28 M278 286 h28" stroke="#1B1B1B" stroke-width="7" stroke-linecap="round"/><path d="M232 344 h44" stroke="#1B1B1B" stroke-width="6" stroke-linecap="round"/><g transform="rotate(-8 300 392)"><path d="M262 372 L274 360 H336 V420 H274 L262 408 Z" fill="#FFFFFF" stroke="#1B1B1B" stroke-width="5"/><text x="306" y="404" text-anchor="middle" font-family="Helvetica Neue, Arial" font-weight="800" font-size="30" fill="#1B1B1B">7₴</text></g></g>
+<g transform="translate(320 160) scale(0.56) translate(-256 -272)">
+
+
+<path d="M256 126 C330 126 372 232 372 302 C372 374 322 420 256 420 C190 420 140 374 140 302 C140 232 182 126 256 126 Z" fill="#FBF4E6" stroke="#1B1B1B" stroke-width="6"/>
+<path d="M330 200 C360 250 366 330 326 384 C352 330 350 262 318 214 Z" fill="#E9DDC5"/>
+<path d="M146 236 C146 146 198 108 256 108 C314 108 366 146 366 236 Z" fill="#5E6B3B" stroke="#1B1B1B" stroke-width="6" stroke-linejoin="round"/>
+<path d="M196 150 L232 214 M246 126 L262 224 M296 136 L292 220 M180 196 L338 172" stroke="#48532C" stroke-width="5" stroke-linecap="round"/>
+<rect x="128" y="226" width="256" height="26" rx="13" fill="#4B5630" stroke="#1B1B1B" stroke-width="6"/>
+<path d="M158 252 Q178 360 256 376 Q334 360 354 252" fill="none" stroke="#3E4727" stroke-width="8"/>
+<ellipse cx="214" cy="292" rx="26" ry="30" fill="#FFFFFF" stroke="#1B1B1B" stroke-width="5"/>
+<ellipse cx="292" cy="292" rx="26" ry="30" fill="#FFFFFF" stroke="#1B1B1B" stroke-width="5"/>
+<circle cx="200" cy="298" r="11" fill="#1B1B1B"/><circle cx="278" cy="298" r="11" fill="#1B1B1B"/>
+<path d="M226 344 q10 -9 20 0 t20 0 t20 0" fill="none" stroke="#1B1B1B" stroke-width="5" stroke-linecap="round"/>
+<path d="M376 250 q14 22 0 32 q-14 -10 0 -32 Z" fill="#CDEBFF" stroke="#1B1B1B" stroke-width="4"/>
+<path d="M150 268 q-12 18 0 27 q12 -9 0 -27 Z" fill="#CDEBFF" stroke="#1B1B1B" stroke-width="4"/>
+<path d="M340 330 L352 352" stroke="#1B1B1B" stroke-width="3"/>
+<g transform="rotate(12 380 384)">
+  <path d="M322 354 L340 336 H436 V426 H340 L322 408 Z" fill="#FFFFFF" stroke="#1B1B1B" stroke-width="5" stroke-linejoin="round"/>
+  <circle cx="340" cy="381" r="6" fill="#2A5CC0" stroke="#1B1B1B" stroke-width="3"/>
+  <text x="394" y="366" text-anchor="middle" font-family="Helvetica Neue, Arial" font-weight="800" font-size="22" fill="#666">7 ₴</text>
+  <path d="M370 358 L418 356" stroke="#E8452C" stroke-width="4"/>
+  <text x="392" y="414" text-anchor="middle" font-family="Helvetica Neue, Arial" font-weight="800" font-size="42" fill="#E8452C">17₴</text>
+</g></g>
+<rect y="292" width="640" height="68" fill="#1747A6"/>
+<text x="24" y="336" font-family="Helvetica Neue, Arial" font-weight="800" font-size="28" fill="#FFFFFF">Prozorro Defense AI</text>
+<text x="616" y="335" text-anchor="end" font-family="Helvetica Neue, Arial" font-weight="800" font-size="21" fill="#FFC62B">шукаємо яйця по 17 ₴</text>
+<rect width="640" height="360" filter="url(#grain)"/>
+</svg>
